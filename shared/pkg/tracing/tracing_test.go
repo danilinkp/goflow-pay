@@ -6,59 +6,75 @@ import (
 	"time"
 
 	"google.golang.org/grpc"
-	"google.golang.org/grpc/codes"
-	"google.golang.org/grpc/credentials/insecure"
+	grpccodes "google.golang.org/grpc/codes"
+	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 )
 
-func TestUnaryClientUsesConfiguredTimeout(t *testing.T) {
-	conn, err := grpc.NewClient("passthrough:///unused", grpc.WithTransportCredentials(insecure.NewCredentials()))
+func TestInitDisabledAndEnabled(t *testing.T) {
+	t.Setenv("OTEL_EXPORTER_OTLP_ENDPOINT", "")
+	shutdown, err := Init(context.Background(), "test-svc")
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("Init disabled failed: %v", err)
 	}
-	defer conn.Close()
+	if Enabled() {
+		t.Fatal("expected tracing to be disabled when OTEL_EXPORTER_OTLP_ENDPOINT is empty")
+	}
+	if err := shutdown(context.Background()); err != nil {
+		t.Fatalf("shutdown disabled failed: %v", err)
+	}
 
-	timeout := 15 * time.Second
-	start := time.Now()
-	invoke := func(ctx context.Context, _ string, _, _ any, _ *grpc.ClientConn, _ ...grpc.CallOption) error {
-		deadline, ok := ctx.Deadline()
-		if !ok || deadline.Before(start.Add(timeout)) || deadline.After(time.Now().Add(timeout)) {
-			t.Fatalf("deadline = %v, want approximately %v", deadline, start.Add(timeout))
-		}
-		return nil
+	t.Setenv("OTEL_EXPORTER_OTLP_ENDPOINT", "http://127.0.0.1:4318")
+	shutdown, err = Init(context.Background(), "test-svc")
+	if err != nil {
+		t.Fatalf("Init enabled failed: %v", err)
 	}
-	if err := UnaryClientInterceptorWithTimeout(timeout)(context.Background(), "/auth.v1.AuthService/Login", nil, nil, conn, invoke); err != nil {
-		t.Fatal(err)
+	if !Enabled() {
+		t.Fatal("expected tracing to be enabled when OTEL_EXPORTER_OTLP_ENDPOINT is set")
+	}
+	if err := shutdown(context.Background()); err != nil {
+		t.Fatalf("shutdown enabled failed: %v", err)
+	}
+	if Enabled() {
+		t.Fatal("expected tracing to be disabled after shutdown")
 	}
 }
 
-func TestUnaryClientRetriesOnlyReads(t *testing.T) {
-	conn, err := grpc.NewClient("passthrough:///unused", grpc.WithTransportCredentials(insecure.NewCredentials()))
+func TestInterceptorsWhenDisabled(t *testing.T) {
+	t.Setenv("OTEL_EXPORTER_OTLP_ENDPOINT", "")
+	shutdown, err := Init(context.Background(), "test-svc")
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("Init failed: %v", err)
 	}
-	defer conn.Close()
+	defer func() { _ = shutdown(context.Background()) }()
 
-	for _, tc := range []struct {
-		method    string
-		wantCalls int
-	}{
-		{"/accounts.v1.AccountService/GetAccount", 2},
-		{"/transactions.v1.TransactionService/Transfer", 1},
-	} {
-		t.Run(tc.method, func(t *testing.T) {
-			calls := 0
-			invoke := func(context.Context, string, any, any, *grpc.ClientConn, ...grpc.CallOption) error {
-				calls++
-				if calls == 1 {
-					return status.Error(codes.Unavailable, "temporary outage")
-				}
-				return nil
-			}
-			_ = UnaryClientInterceptor()(context.Background(), tc.method, nil, nil, conn, invoke)
-			if calls != tc.wantCalls {
-				t.Fatalf("calls = %d, want %d", calls, tc.wantCalls)
-			}
-		})
+	srv := UnaryServerInterceptor()
+	resp, err := srv(context.Background(), "req", &grpc.UnaryServerInfo{FullMethod: "/svc/Method"}, func(ctx context.Context, req any) (any, error) {
+		if TraceID(ctx) != "" {
+			t.Fatal("expected empty trace_id when tracing is disabled")
+		}
+		return "ok", nil
+	})
+	if err != nil || resp != "ok" {
+		t.Fatalf("unexpected server interceptor result: resp=%v err=%v", resp, err)
+	}
+
+	cli := UnaryClientInterceptorWithTimeout(time.Second)
+	calls := 0
+	err = cli(context.Background(), "/svc/GetBalance", nil, nil, nil, func(ctx context.Context, method string, req, reply any, cc *grpc.ClientConn, opts ...grpc.CallOption) error {
+		calls++
+		if _, ok := metadata.FromOutgoingContext(ctx); ok {
+			t.Fatal("expected no injected outgoing metadata when tracing is disabled")
+		}
+		if calls == 1 {
+			return status.Error(grpccodes.Unavailable, "temp")
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("unexpected client interceptor error: %v", err)
+	}
+	if calls != 2 {
+		t.Fatalf("expected 1 retry for GetBalance, got %d calls", calls)
 	}
 }

@@ -17,6 +17,8 @@ import (
 	"shared/pkg/tracing"
 	"syscall"
 	"time"
+
+	"github.com/gin-gonic/gin"
 )
 
 func main() {
@@ -61,6 +63,9 @@ func main() {
 	healthHandler := handlers.NewHealthHandler(clients.Conns())
 	v2Server := v2.NewServer(clients.Auth, clients.Account, clients.Transaction)
 
+	if cfg.Log.Level != "debug" {
+		gin.SetMode(gin.ReleaseMode)
+	}
 	engine := router.NewRouter(validator, authHandler, clients.Auth, systemHandler, accountHandler, transactionHandler, healthHandler, v2Server, cfg.ReadOnly, log)
 
 	srv := &http.Server{

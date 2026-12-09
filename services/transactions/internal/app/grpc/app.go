@@ -26,7 +26,7 @@ type TransactionApp struct {
 func NewTransactionApp(log *slog.Logger, transactionService transactionsgrpc.TransactionProvider, port int) *TransactionApp {
 	loggingOpts := []logging.Option{
 		logging.WithLogOnEvents(
-			//logging.StartCall, logging.FinishCall,
+			logging.StartCall, logging.FinishCall,
 			logging.PayloadReceived, logging.PayloadSent,
 		),
 	}

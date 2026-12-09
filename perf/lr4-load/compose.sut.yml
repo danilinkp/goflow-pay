@@ -52,6 +52,8 @@ services:
       DATABASE_USER: postgres
       DATABASE_PASSWORD: postgres
       JWT_PRIVATE_KEY_PATH: /app/certs/private.pem
+      OTEL_EXPORTER_OTLP_ENDPOINT: ${LR6_OTEL_ENDPOINT:-}
+      LOG_LEVEL: ${LR6_LOG_LEVEL:-warn}
     volumes:
       - ./config/auth.yaml:/app/config/auth.yaml:ro
       - ../../certs:/app/certs:ro
@@ -61,7 +63,7 @@ services:
       redis:
         condition: service_healthy
     cpuset: ${CPUS_APP:-2,3}
-    mem_limit: 64m
+    mem_limit: ${LR4_APP_MEM_LIMIT:-64m}
     networks:
       - goflow-load
 
@@ -74,13 +76,15 @@ services:
       CONFIG_PATH: /app/config/accounts.yaml
       DATABASE_USER: postgres
       DATABASE_PASSWORD: postgres
+      OTEL_EXPORTER_OTLP_ENDPOINT: ${LR6_OTEL_ENDPOINT:-}
+      LOG_LEVEL: ${LR6_LOG_LEVEL:-warn}
     volumes:
       - ./config/accounts.yaml:/app/config/accounts.yaml:ro
     depends_on:
       postgres:
         condition: service_healthy
     cpuset: ${CPUS_APP:-2,3}
-    mem_limit: 64m
+    mem_limit: ${LR4_APP_MEM_LIMIT:-64m}
     networks:
       - goflow-load
 
@@ -93,6 +97,8 @@ services:
       CONFIG_PATH: /app/config/transactions.yaml
       DATABASE_USER: postgres
       DATABASE_PASSWORD: postgres
+      OTEL_EXPORTER_OTLP_ENDPOINT: ${LR6_OTEL_ENDPOINT:-}
+      LOG_LEVEL: ${LR6_LOG_LEVEL:-warn}
     volumes:
       - ./config/transactions.yaml:/app/config/transactions.yaml:ro
     depends_on:
@@ -101,7 +107,7 @@ services:
       accounts:
         condition: service_started
     cpuset: ${CPUS_APP:-2,3}
-    mem_limit: 64m
+    mem_limit: ${LR4_APP_MEM_LIMIT:-64m}
     networks:
       - goflow-load
 
@@ -118,6 +124,8 @@ services:
       BOOTSTRAP_TOKEN: test-bootstrap-token
       GATEWAY_GRPC_TIMEOUT: ${LR4_GATEWAY_GRPC_TIMEOUT:-3s}
       GATEWAY_HTTP_TIMEOUT: ${LR4_GATEWAY_HTTP_TIMEOUT:-4s}
+      OTEL_EXPORTER_OTLP_ENDPOINT: ${LR6_OTEL_ENDPOINT:-}
+      LOG_LEVEL: ${LR6_LOG_LEVEL:-warn}
     volumes:
       - ./config/gateway.yaml:/app/config/gateway.yaml:ro
       - ../../certs:/app/certs:ro
@@ -129,7 +137,7 @@ services:
       transactions:
         condition: service_started
     cpuset: ${CPUS_APP:-2,3}
-    mem_limit: 64m
+    mem_limit: ${LR4_APP_MEM_LIMIT:-64m}
     networks:
       - goflow-load
 

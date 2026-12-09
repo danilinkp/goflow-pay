@@ -1,0 +1,127 @@
+{
+  "uid": "lr6-compare",
+  "title": "ЛР6: Трейсинг, логирование и ресурсы мониторинга",
+  "schemaVersion": 39,
+  "version": 1,
+  "editable": true,
+  "refresh": "10s",
+  "time": { "from": "now-1h", "to": "now" },
+  "templating": {
+    "list": [
+      {
+        "name": "scenario",
+        "label": "Сценарий",
+        "type": "query",
+        "datasource": { "type": "postgres", "uid": "resultsdb" },
+        "query": "SELECT DISTINCT scenario FROM lr4_runs WHERE meta->>'variant' <> '' ORDER BY 1;",
+        "current": {},
+        "refresh": 1
+      }
+    ]
+  },
+  "panels": [
+    {
+      "id": 1,
+      "title": "Сводка прогонов ЛР6",
+      "type": "table",
+      "datasource": { "type": "postgres", "uid": "resultsdb" },
+      "gridPos": { "x": 0, "y": 0, "w": 24, "h": 7 },
+      "targets": [
+        {
+          "refId": "A",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT r.meta->>'variant' AS variant, r.scenario, r.error_rate, round((count(*) FILTER (WHERE s.metric = 'http_req_duration') / GREATEST(extract(epoch FROM (r.finished_at - r.started_at)), 1))::numeric, 2) AS rps, round((percentile_cont(0.50) WITHIN GROUP (ORDER BY s.value) FILTER (WHERE s.metric = 'http_req_duration'))::numeric, 2) AS p50_ms, round((percentile_cont(0.95) WITHIN GROUP (ORDER BY s.value) FILTER (WHERE s.metric = 'http_req_duration'))::numeric, 2) AS p95_ms, round((percentile_cont(0.99) WITHIN GROUP (ORDER BY s.value) FILTER (WHERE s.metric = 'http_req_duration'))::numeric, 2) AS p99_ms, round(((r.meta->>'sut_log_bytes')::numeric / 1048576.0), 2) AS log_mb, r.testid FROM lr4_runs r LEFT JOIN lr4_samples s ON s.testid = r.testid WHERE r.meta->>'variant' <> '' AND ('$scenario' = '' OR r.scenario = '$scenario') GROUP BY r.testid ORDER BY r.started_at DESC LIMIT 40;"
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "title": "Задержки p50 / p95 / p99 по вариациям (мс)",
+      "type": "barchart",
+      "datasource": { "type": "postgres", "uid": "resultsdb" },
+      "gridPos": { "x": 0, "y": 7, "w": 12, "h": 7 },
+      "targets": [
+        {
+          "refId": "A",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT r.meta->>'variant' AS variant, percentile_cont(0.50) WITHIN GROUP (ORDER BY s.value) AS p50, percentile_cont(0.95) WITHIN GROUP (ORDER BY s.value) AS p95, percentile_cont(0.99) WITHIN GROUP (ORDER BY s.value) AS p99 FROM lr4_runs r JOIN lr4_samples s ON s.testid = r.testid WHERE s.metric = 'http_req_duration' AND r.meta->>'variant' <> '' AND r.scenario = '$scenario' GROUP BY r.meta->>'variant' ORDER BY 1;"
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "title": "Пропускная способность (RPS) по вариациям",
+      "type": "barchart",
+      "datasource": { "type": "postgres", "uid": "resultsdb" },
+      "gridPos": { "x": 12, "y": 7, "w": 12, "h": 7 },
+      "targets": [
+        {
+          "refId": "A",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT r.meta->>'variant' AS variant, avg(cnt / GREATEST(extract(epoch FROM (r.finished_at - r.started_at)), 1)) AS rps FROM lr4_runs r JOIN (SELECT testid, count(*) AS cnt FROM lr4_samples WHERE metric = 'http_req_duration' GROUP BY testid) s ON s.testid = r.testid WHERE r.meta->>'variant' <> '' AND r.scenario = '$scenario' GROUP BY r.meta->>'variant' ORDER BY 1;"
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "title": "SUT CPU (cores)",
+      "type": "timeseries",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "x": 0, "y": 14, "w": 12, "h": 7 },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (container_label_com_docker_compose_service) (rate(container_cpu_usage_seconds_total{container_label_com_docker_compose_project=\"goflow-load\",container_label_com_docker_compose_service!=\"\"}[15s]))",
+          "legendFormat": "{{container_label_com_docker_compose_service}}"
+        }
+      ]
+    },
+    {
+      "id": 5,
+      "title": "SUT RAM (bytes)",
+      "type": "timeseries",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "x": 12, "y": 14, "w": 12, "h": 7 },
+      "fieldConfig": { "defaults": { "unit": "bytes" } },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (container_label_com_docker_compose_service) (container_memory_working_set_bytes{container_label_com_docker_compose_project=\"goflow-load\",container_label_com_docker_compose_service!=\"\"})",
+          "legendFormat": "{{container_label_com_docker_compose_service}}"
+        }
+      ]
+    },
+    {
+      "id": 6,
+      "title": "Мониторинг CPU (cores)",
+      "type": "timeseries",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "x": 0, "y": 21, "w": 12, "h": 7 },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (container_label_com_docker_compose_service) (rate(container_cpu_usage_seconds_total{container_label_com_docker_compose_project=\"goflow-mon\",container_label_com_docker_compose_service!=\"\"}[15s]))",
+          "legendFormat": "{{container_label_com_docker_compose_service}}"
+        }
+      ]
+    },
+    {
+      "id": 7,
+      "title": "Мониторинг RAM (bytes)",
+      "type": "timeseries",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "x": 12, "y": 21, "w": 12, "h": 7 },
+      "fieldConfig": { "defaults": { "unit": "bytes" } },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (container_label_com_docker_compose_service) (container_memory_working_set_bytes{container_label_com_docker_compose_project=\"goflow-mon\",container_label_com_docker_compose_service!=\"\"})",
+          "legendFormat": "{{container_label_com_docker_compose_service}}"
+        }
+      ]
+    }
+  ]
+}

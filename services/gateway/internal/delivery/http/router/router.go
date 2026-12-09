@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"shared/pkg/tracing"
 	"strings"
+	"time"
 
 	jwtValidator "shared/pkg/jwt"
 
@@ -35,25 +36,53 @@ func NewRouter(
 
 	r.Use(gin.Recovery())
 	r.Use(func(c *gin.Context) {
-		ctx := otel.GetTextMapPropagator().Extract(c.Request.Context(), propagation.HeaderCarrier(c.Request.Header))
-		ctx, span := otel.Tracer("goflow/http").Start(ctx, c.Request.Method+" "+c.FullPath())
-		c.Request = c.Request.WithContext(ctx)
-		c.Header("X-Trace-ID", span.SpanContext().TraceID().String())
-		defer func() {
+		start := time.Now()
+		ctx := c.Request.Context()
+		tracingOn := tracing.Enabled()
+		if tracingOn {
+			ctx = otel.GetTextMapPropagator().Extract(ctx, propagation.HeaderCarrier(c.Request.Header))
+			var spanName string
 			if path := c.FullPath(); path != "" {
-				span.SetName(c.Request.Method + " " + path)
+				spanName = c.Request.Method + " " + path
+			} else {
+				spanName = c.Request.Method + " " + c.Request.URL.Path
 			}
+			ctx, otelSpan := otel.Tracer("goflow/http").Start(ctx, spanName)
+			c.Request = c.Request.WithContext(ctx)
+			c.Header("X-Trace-ID", otelSpan.SpanContext().TraceID().String())
+			defer func() {
+				if path := c.FullPath(); path != "" {
+					otelSpan.SetName(c.Request.Method + " " + path)
+				}
+				if c.Writer.Status() >= 500 {
+					otelSpan.SetStatus(codes.Error, http.StatusText(c.Writer.Status()))
+				}
+				otelSpan.End()
+			}()
+		}
+		defer func() {
+			reqCtx := c.Request.Context()
 			if strings.HasPrefix(c.Request.URL.Path, "/api/") {
-				log.InfoContext(ctx, "http request completed",
-					"method", c.Request.Method,
-					"path", c.FullPath(),
-					"status", c.Writer.Status(),
-					"trace_id", tracing.TraceID(ctx))
+				if log.Enabled(reqCtx, slog.LevelDebug) {
+					log.DebugContext(reqCtx, "http request",
+						"method", c.Request.Method,
+						"path", c.FullPath(),
+						"raw_query", c.Request.URL.RawQuery,
+						"status", c.Writer.Status(),
+						"latency_ms", time.Since(start).Milliseconds(),
+						"req_bytes", c.Request.ContentLength,
+						"resp_bytes", c.Writer.Size(),
+						"client_ip", c.ClientIP(),
+						"user_agent", c.Request.UserAgent(),
+						"trace_id", tracing.TraceID(reqCtx))
+				} else {
+					log.InfoContext(reqCtx, "http request completed",
+						"method", c.Request.Method,
+						"path", c.FullPath(),
+						"status", c.Writer.Status(),
+						"trace_id", tracing.TraceID(reqCtx))
+				}
 			}
-			if c.Writer.Status() >= 500 {
-				span.SetStatus(codes.Error, http.StatusText(c.Writer.Status()))
-			}
-			span.End()
 		}()
 		c.Next()
 	})

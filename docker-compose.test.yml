@@ -79,6 +79,17 @@ services:
       - goflow_test_network
     command: ["./scripts/test_stand_init.sh"]
 
+  tempo:
+    image: grafana/tempo:2.6.1
+    command: ["-config.file=/stand/config/tempo.yaml"]
+    depends_on:
+      stand-init:
+        condition: service_completed_successfully
+    volumes:
+      - stand-data:/stand:ro
+    networks:
+      - goflow_test_network
+
   auth:
     image: goflow-test-auth:ci
     build:
@@ -87,11 +98,14 @@ services:
     depends_on:
       stand-init:
         condition: service_completed_successfully
+      tempo:
+        condition: service_started
     environment:
       - CONFIG_PATH=/stand/config/auth.yaml
       - DATABASE_USER=postgres
       - DATABASE_PASSWORD=postgres
       - JWT_PRIVATE_KEY_PATH=/stand/certs/private.pem
+      - OTEL_EXPORTER_OTLP_ENDPOINT=http://tempo:4318
     volumes:
       - stand-data:/stand:ro
     healthcheck:
@@ -110,10 +124,13 @@ services:
     depends_on:
       stand-init:
         condition: service_completed_successfully
+      tempo:
+        condition: service_started
     environment:
       - CONFIG_PATH=/stand/config/accounts.yaml
       - DATABASE_USER=postgres
       - DATABASE_PASSWORD=postgres
+      - OTEL_EXPORTER_OTLP_ENDPOINT=http://tempo:4318
     volumes:
       - stand-data:/stand:ro
     healthcheck:
@@ -132,10 +149,13 @@ services:
     depends_on:
       accounts:
         condition: service_healthy
+      tempo:
+        condition: service_started
     environment:
       - CONFIG_PATH=/stand/config/transactions.yaml
       - DATABASE_USER=postgres
       - DATABASE_PASSWORD=postgres
+      - OTEL_EXPORTER_OTLP_ENDPOINT=http://tempo:4318
     volumes:
       - stand-data:/stand:ro
     healthcheck:
@@ -158,10 +178,13 @@ services:
         condition: service_healthy
       transactions:
         condition: service_healthy
+      tempo:
+        condition: service_started
     environment:
       - CONFIG_PATH=/stand/config/gateway.yaml
       - JWT_PUBLIC_KEY_PATH=/stand/certs/public.pem
       - BOOTSTRAP_TOKEN=test-bootstrap-token
+      - OTEL_EXPORTER_OTLP_ENDPOINT=http://tempo:4318
     volumes:
       - stand-data:/stand:ro
     ports:

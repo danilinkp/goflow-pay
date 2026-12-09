@@ -424,3 +424,11 @@ make web-load SCENARIO=ratelimit           # проверка limit_req
 `CPUS_APP=2 LR4_GATEWAY_PORT=18081 SOAK_DURATION=30s make lr4-soak`.
 `CPUS_APP` применяется к `gateway`, `auth`, `accounts` и `transactions`.
 Их же показывают графики CPU, RAM и сетевого трафика.
+
+## Наблюдаемость и оценка ресурсов (ТИОПО ЛР6)
+
+- E2E с трейсингом в Tempo и выгрузкой трасс в `reports/traces/`: `make test-e2e` (в GitLab CI артефакт `reports/traces/` сохраняется в job `e2e-tests`).
+- Быстрая проверка матрицы (4 вариации на `smoke`): `make lr6-smoke`.
+- Полная матрица сценариев ЛР4 в 4 вариациях (`tracing_on`, `tracing_off`, `logging_extended`, `logging_default`): `make lr6-run`.
+- Пересборка отчёта по готовому батчу: `make lr6-report DIR=perf/results/lr6/latest`.
+- Итоги: `perf/results/lr6/latest/REPORT.md`, `report.json`, графики в `charts/` и дашборд Grafana `http://localhost:3000/d/lr6-compare`.

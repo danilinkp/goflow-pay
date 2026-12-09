@@ -91,9 +91,23 @@ services:
     networks:
       - goflow-load
 
+  tempo:
+    image: grafana/tempo:2.6.1
+    command: ["-config.file=/etc/tempo/tempo.yaml"]
+    ports:
+      - "3200:3200"
+    volumes:
+      - ./tempo/tempo.yaml:/etc/tempo/tempo.yaml:ro
+      - tempo-data:/var/tempo
+    cpuset: ${CPUS_MON:-6,7}
+    mem_limit: 512m
+    networks:
+      - goflow-load
+
 volumes:
   prom-data:
   results-data:
+  tempo-data:
 
 networks:
   goflow-load:

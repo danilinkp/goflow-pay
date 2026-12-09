@@ -26,7 +26,7 @@ type AccountsApp struct {
 func NewAccountsApp(log *slog.Logger, accountsService accountsgrpc.AccountProvider, port int) *AccountsApp {
 	loggingOpts := []logging.Option{
 		logging.WithLogOnEvents(
-			//logging.StartCall, logging.FinishCall,
+			logging.StartCall, logging.FinishCall,
 			logging.PayloadReceived, logging.PayloadSent,
 		),
 	}

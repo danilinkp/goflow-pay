@@ -28,6 +28,7 @@ func NewAuthApp(log *slog.Logger, authService authgrpc.AuthProvider, port int) *
 	loggingOpts := []logging.Option{
 		logging.WithLogOnEvents(
 			logging.StartCall, logging.FinishCall,
+			logging.PayloadReceived, logging.PayloadSent,
 		),
 	}
 

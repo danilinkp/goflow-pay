@@ -1,0 +1,98 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO_ROOT="$(cd "${SCRIPT_DIR}/../.." && pwd)"
+LR4_DIR="${REPO_ROOT}/perf/lr4-load"
+MODE="${1:-smoke}"
+
+# shellcheck source=/dev/null
+source "${SCRIPT_DIR}/profiles.env"
+
+BATCH_ID="${BATCH_ID:-$(date +%Y%m%d-%H%M%S)-${MODE}}"
+BATCH_DIR="${REPO_ROOT}/perf/results/lr6/${BATCH_ID}"
+mkdir -p "${BATCH_DIR}"
+
+docker network inspect goflow-load >/dev/null 2>&1 || docker network create goflow-load
+docker compose -p goflow-mon -f "${REPO_ROOT}/perf/monitoring/compose.yml" up -d --wait
+
+echo "--> Сборка единого набора SUT-образов для серии ЛР6"
+docker compose -p goflow-load -f "${LR4_DIR}/compose.sut.yml" build
+
+if [[ "${MODE}" == "smoke" ]]; then
+    SCENARIOS=("smoke:0.1")
+else
+    SCENARIOS=("ramp:0" "stress:0" "soak:0" "soak:0.1" "soak:0.2")
+fi
+
+# 4 вариации по ТИОПО ЛР6: (a) tracing_on, (b) tracing_off, (c) logging_extended, (d) logging_default
+VARIANTS=(
+    "tracing_on|http://tempo:4318|warn"
+    "tracing_off||warn"
+    "logging_extended||debug"
+    "logging_default||warn"
+)
+
+TRACES_CHECKED=0
+for spec in "${SCENARIOS[@]}"; do
+    SCENARIO="${spec%%:*}"
+    ERR_RATE="${spec##*:}"
+    for vspec in "${VARIANTS[@]}"; do
+        IFS='|' read -r VARIANT OTEL_EP LOG_LVL <<< "${vspec}"
+        echo ""
+        echo "======================================================================"
+        echo " ЛР6 прогон: scenario=${SCENARIO} err=${ERR_RATE} variant=${VARIANT}"
+        echo "======================================================================"
+
+        export OUT_BASE_DIR="${BATCH_DIR}/${VARIANT}"
+        export LR6_VARIANT="${VARIANT}"
+        export LR6_OTEL_ENDPOINT="${OTEL_EP}"
+        export LR6_LOG_LEVEL="${LOG_LVL}"
+        export SKIP_BUILD=1
+
+        set +e
+        "${LR4_DIR}/run.sh" "${SCENARIO}" "${ERR_RATE}"
+        RC=$?
+        set -e
+        if [[ "${RC}" -ne 0 ]]; then
+            echo "WARN: run.sh exited with ${RC} (scenario=${SCENARIO}, variant=${VARIANT})"
+        fi
+
+        if [[ "${VARIANT}" == "tracing_on" && "${TRACES_CHECKED}" -eq 0 ]]; then
+            TRACES_CHECKED=1
+            python3 - <<'PY' || true
+import json, urllib.request
+try:
+    with urllib.request.urlopen("http://127.0.0.1:3200/api/search?limit=20", timeout=5) as r:
+        cnt = len(json.load(r).get("traces", []))
+    print(f"--> Tempo check: found {cnt} traces")
+except Exception as e:
+    print(f"--> Tempo check failed: {e}")
+PY
+        fi
+    done
+done
+
+python3 - <<PY
+import json, os, time
+batch_dir = "${BATCH_DIR}"
+runs = []
+for root, _, files in os.walk(batch_dir):
+    if "run.json" in files:
+        with open(os.path.join(root, "run.json"), "r", encoding="utf-8") as f:
+            d = json.load(f)
+        runs.append({
+            "testid": os.path.basename(root),
+            "variant": d.get("variant", ""),
+            "scenario": d.get("scenario", ""),
+            "error_rate": d.get("error_rate", 0),
+            "path": os.path.relpath(root, batch_dir),
+        })
+runs.sort(key=lambda x: (x["scenario"], x["error_rate"], x["variant"]))
+with open(os.path.join(batch_dir, "batch.json"), "w", encoding="utf-8") as f:
+    json.dump({"batch_id": "${BATCH_ID}", "mode": "${MODE}", "created_at": int(time.time()), "runs": runs}, f, indent=2)
+PY
+
+python3 "${SCRIPT_DIR}/report.py" "${BATCH_DIR}"
+ln -sfn "${BATCH_ID}" "${REPO_ROOT}/perf/results/lr6/latest"
+echo "--> Отчёт ЛР6 готов: ${BATCH_DIR}/REPORT.md"

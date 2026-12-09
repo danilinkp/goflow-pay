@@ -22,7 +22,11 @@ docker compose -p goflow-mon -f "${REPO_ROOT}/perf/monitoring/compose.yml" up -d
 
 echo "--> Сборка и запуск стенда SUT"
 docker compose -p goflow-load -f "${SCRIPT_DIR}/compose.sut.yml" down -v
-docker compose -p goflow-load -f "${SCRIPT_DIR}/compose.sut.yml" up -d --build --wait
+if [[ "${SKIP_BUILD:-0}" == "1" ]]; then
+    docker compose -p goflow-load -f "${SCRIPT_DIR}/compose.sut.yml" up -d --no-build --wait
+else
+    docker compose -p goflow-load -f "${SCRIPT_DIR}/compose.sut.yml" up -d --build --wait
+fi
 
 echo "--> Ожидание готовности Gateway"
 READY=0
@@ -41,8 +45,13 @@ if [[ "$READY" -ne 1 ]]; then
 fi
 
 TIMESTAMP="$(date +%Y%m%d-%H%M%S)"
-OUT_DIR_NAME="${SCENARIO}-err${ERROR_RATE}-${TIMESTAMP}"
-OUT="${REPO_ROOT}/perf/results/lr4/${OUT_DIR_NAME}"
+if [[ -n "${LR6_VARIANT:-}" ]]; then
+    OUT_DIR_NAME="${LR6_VARIANT}-${SCENARIO}-err${ERROR_RATE}-${TIMESTAMP}"
+else
+    OUT_DIR_NAME="${SCENARIO}-err${ERROR_RATE}-${TIMESTAMP}"
+fi
+OUT_BASE="${OUT_BASE_DIR:-${REPO_ROOT}/perf/results/lr4}"
+OUT="${OUT_BASE}/${OUT_DIR_NAME}"
 mkdir -p "${OUT}"
 chmod 777 "${OUT}"
 
@@ -140,6 +149,23 @@ with open('${OUT}/run.json', 'w') as f:
 echo "--> Остановка стенда и выгрузка логов"
 docker compose -p goflow-load -f "${SCRIPT_DIR}/compose.sut.yml" logs > "${OUT}/sut.log"
 docker compose -p goflow-load -f "${SCRIPT_DIR}/compose.sut.yml" down -v
+
+SUT_LOG_BYTES="$(wc -c < "${OUT}/sut.log" | tr -d ' ')"
+SUT_LOG_LINES="$(wc -l < "${OUT}/sut.log" | tr -d ' ')"
+python3 -c "
+import json
+p = '${OUT}/run.json'
+with open(p, 'r', encoding='utf-8') as f:
+    d = json.load(f)
+d['variant'] = '${LR6_VARIANT:-}'
+d['otel_endpoint'] = '${LR6_OTEL_ENDPOINT:-}'
+d['log_level'] = '${LR6_LOG_LEVEL:-warn}'
+d['app_mem_limit'] = '${LR4_APP_MEM_LIMIT:-64m}'
+d['sut_log_bytes'] = int('${SUT_LOG_BYTES}')
+d['sut_log_lines'] = int('${SUT_LOG_LINES}')
+with open(p, 'w', encoding='utf-8') as f:
+    json.dump(d, f, indent=2)
+"
 
 echo "--> Загрузка результатов ЛР4 и сбор ресурсов"
 python3 "${SCRIPT_DIR}/resources.py" "${OUT}"

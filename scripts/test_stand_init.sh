@@ -107,4 +107,24 @@ grpc_clients:
   transaction_address: "passthrough:///transactions:50051"
 EOF
 
+cat <<EOF > "$STAND_DIR/config/tempo.yaml"
+server:
+  http_listen_port: 3200
+
+distributor:
+  receivers:
+    otlp:
+      protocols:
+        http:
+          endpoint: 0.0.0.0:4318
+
+storage:
+  trace:
+    backend: local
+    local:
+      path: /tmp/tempo/traces
+    wal:
+      path: /tmp/tempo/wal
+EOF
+
 ./scripts/test_init.sh

@@ -4,14 +4,20 @@ import sys
 import urllib.parse
 import urllib.request
 
-QUERIES = {
-    "cpu_cores": 'sum by (svc) (label_replace(rate(container_cpu_usage_seconds_total{container_label_com_docker_compose_project="goflow-load",container_label_com_docker_compose_service!=""}[15s]), "svc", "$1", "container_label_com_docker_compose_service", "(.*)"))',
-    "ram_bytes": 'sum by (svc) (label_replace(container_memory_working_set_bytes{container_label_com_docker_compose_project="goflow-load",container_label_com_docker_compose_service!=""}, "svc", "$1", "container_label_com_docker_compose_service", "(.*)"))',
-    "disk_read_Bps": 'sum by (svc) (label_replace(rate(container_blkio_device_usage_total{operation="Read",container_label_com_docker_compose_project="goflow-load",container_label_com_docker_compose_service!=""}[15s]), "svc", "$1", "container_label_com_docker_compose_service", "(.*)"))',
-    "disk_write_Bps": 'sum by (svc) (label_replace(rate(container_blkio_device_usage_total{operation="Write",container_label_com_docker_compose_project="goflow-load",container_label_com_docker_compose_service!=""}[15s]), "svc", "$1", "container_label_com_docker_compose_service", "(.*)"))',
-    "net_rx_Bps": 'sum by (svc) (label_replace(rate(container_network_receive_bytes_total{container_label_com_docker_compose_project="goflow-load",container_label_com_docker_compose_service!=""}[15s]), "svc", "$1", "container_label_com_docker_compose_service", "(.*)"))',
-    "net_tx_Bps": 'sum by (svc) (label_replace(rate(container_network_transmit_bytes_total{container_label_com_docker_compose_project="goflow-load",container_label_com_docker_compose_service!=""}[15s]), "svc", "$1", "container_label_com_docker_compose_service", "(.*)"))',
-}
+STEP_SECONDS = 5
+
+
+def build_queries(project: str) -> dict[str, str]:
+    flt = f'container_label_com_docker_compose_project="{project}",container_label_com_docker_compose_service!=""'
+    return {
+        "cpu_cores": f'sum by (svc) (label_replace(rate(container_cpu_usage_seconds_total{{{flt}}}[15s]), "svc", "$1", "container_label_com_docker_compose_service", "(.*)"))',
+        "ram_bytes": f'sum by (svc) (label_replace(container_memory_working_set_bytes{{{flt}}}, "svc", "$1", "container_label_com_docker_compose_service", "(.*)"))',
+        "disk_read_Bps": f'sum by (svc) (label_replace(rate(container_blkio_device_usage_total{{operation="Read",{flt}}}[15s]), "svc", "$1", "container_label_com_docker_compose_service", "(.*)"))',
+        "disk_write_Bps": f'sum by (svc) (label_replace(rate(container_blkio_device_usage_total{{operation="Write",{flt}}}[15s]), "svc", "$1", "container_label_com_docker_compose_service", "(.*)"))',
+        "net_rx_Bps": f'sum by (svc) (label_replace(rate(container_network_receive_bytes_total{{{flt}}}[15s]), "svc", "$1", "container_label_com_docker_compose_service", "(.*)"))',
+        "net_tx_Bps": f'sum by (svc) (label_replace(rate(container_network_transmit_bytes_total{{{flt}}}[15s]), "svc", "$1", "container_label_com_docker_compose_service", "(.*)"))',
+    }
+
 
 def series_stats(vals: list[float]) -> dict[str, float]:
     if not vals:
@@ -28,8 +34,9 @@ def series_stats(vals: list[float]) -> dict[str, float]:
         "p95": float(s[min(idx95, n - 1)]),
     }
 
+
 def query_prom(base_url: str, query: str, start: float, end: float) -> list[dict]:
-    params = urllib.parse.urlencode({"query": query, "start": f"{start:.3f}", "end": f"{end:.3f}", "step": "5s"})
+    params = urllib.parse.urlencode({"query": query, "start": f"{start:.3f}", "end": f"{end:.3f}", "step": f"{STEP_SECONDS}s"})
     url = f"{base_url.rstrip('/')}/api/v1/query_range?{params}"
     req = urllib.request.Request(url, headers={"User-Agent": "lr4-resources"})
     try:
@@ -40,6 +47,26 @@ def query_prom(base_url: str, query: str, start: float, end: float) -> list[dict
     except Exception as e:
         sys.stderr.write(f"Prometheus query error: {e}\n")
     return []
+
+
+def collect_project_resources(prom_url: str, project: str, start_t: float, end_t: float) -> dict:
+    queries = build_queries(project)
+    metrics_by_svc: dict[str, dict[str, list[float]]] = {}
+    for metric_name, query in queries.items():
+        for item in query_prom(prom_url, query, start_t, end_t):
+            svc = item.get("metric", {}).get("svc", "default")
+            vals = [float(v[1]) for v in item.get("values", [])]
+            if svc not in metrics_by_svc:
+                metrics_by_svc[svc] = {k: [] for k in queries}
+            metrics_by_svc[svc][metric_name] = vals
+
+    result = {}
+    for svc in sorted(metrics_by_svc.keys()):
+        entry = {m: series_stats(metrics_by_svc[svc].get(m, [])) for m in queries}
+        entry["cpu_seconds_total"] = float(sum(metrics_by_svc[svc].get("cpu_cores", [])) * STEP_SECONDS)
+        result[svc] = entry
+    return result
+
 
 def main():
     if len(sys.argv) < 2:
@@ -52,22 +79,14 @@ def main():
     end_t = float(run_data["end"]) + 30.0
     prom_url = os.environ.get("PROMETHEUS_URL", "http://127.0.0.1:9090")
 
-    metrics_by_svc: dict[str, dict[str, list[float]]] = {}
-    for metric_name, query in QUERIES.items():
-        res = query_prom(prom_url, query, start_t, end_t)
-        for item in res:
-            svc = item.get("metric", {}).get("svc", "default")
-            vals = [float(v[1]) for v in item.get("values", [])]
-            if svc not in metrics_by_svc:
-                metrics_by_svc[svc] = {k: [] for k in QUERIES}
-            metrics_by_svc[svc][metric_name] = vals
-
-    result = {}
-    for svc in sorted(metrics_by_svc.keys()):
-        result[svc] = {m: series_stats(metrics_by_svc[svc].get(m, [])) for m in QUERIES}
-
+    sut_res = collect_project_resources(prom_url, "goflow-load", start_t, end_t)
     with open(os.path.join(run_dir, "resources.json"), "w", encoding="utf-8") as f:
-        json.dump(result, f, indent=2)
+        json.dump(sut_res, f, indent=2)
+
+    mon_res = collect_project_resources(prom_url, "goflow-mon", start_t, end_t)
+    with open(os.path.join(run_dir, "monitoring_resources.json"), "w", encoding="utf-8") as f:
+        json.dump(mon_res, f, indent=2)
+
 
 if __name__ == "__main__":
     main()

@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"go.opentelemetry.io/otel"
@@ -21,9 +22,16 @@ import (
 	"google.golang.org/grpc/status"
 )
 
+var enabled atomic.Bool
+
+func Enabled() bool {
+	return enabled.Load()
+}
+
 func Init(ctx context.Context, service string) (func(context.Context) error, error) {
 	endpoint := os.Getenv("OTEL_EXPORTER_OTLP_ENDPOINT")
 	if endpoint == "" {
+		enabled.Store(false)
 		return func(context.Context) error { return nil }, nil
 	}
 	exporter, err := otlptracehttp.New(ctx, otlptracehttp.WithEndpointURL(strings.TrimRight(endpoint, "/")+"/v1/traces"))
@@ -37,7 +45,11 @@ func Init(ctx context.Context, service string) (func(context.Context) error, err
 	provider := sdktrace.NewTracerProvider(sdktrace.WithBatcher(exporter), sdktrace.WithResource(res))
 	otel.SetTracerProvider(provider)
 	otel.SetTextMapPropagator(propagation.TraceContext{})
-	return provider.Shutdown, nil
+	enabled.Store(true)
+	return func(ctx context.Context) error {
+		enabled.Store(false)
+		return provider.Shutdown(ctx)
+	}, nil
 }
 
 func TraceID(ctx context.Context) string {
@@ -68,6 +80,9 @@ func (c incomingCarrier) Keys() []string {
 
 func UnaryServerInterceptor() grpc.UnaryServerInterceptor {
 	return func(ctx context.Context, req any, info *grpc.UnaryServerInfo, handler grpc.UnaryHandler) (any, error) {
+		if !Enabled() {
+			return handler(ctx, req)
+		}
 		if md, ok := metadata.FromIncomingContext(ctx); ok {
 			ctx = otel.GetTextMapPropagator().Extract(ctx, incomingCarrier{md})
 		}
@@ -88,13 +103,20 @@ func UnaryClientInterceptor() grpc.UnaryClientInterceptor {
 
 func UnaryClientInterceptorWithTimeout(timeout time.Duration) grpc.UnaryClientInterceptor {
 	return func(ctx context.Context, method string, req, reply any, cc *grpc.ClientConn, invoker grpc.UnaryInvoker, opts ...grpc.CallOption) error {
-		ctx, span := otel.Tracer("goflow/grpc").Start(ctx, method)
-		defer span.End()
-		span.SetAttributes(attribute.String("server.address", cc.Target()))
-		md, _ := metadata.FromOutgoingContext(ctx)
-		md = md.Copy()
-		otel.GetTextMapPropagator().Inject(ctx, incomingCarrier{md})
-		ctx, cancel := context.WithTimeout(metadata.NewOutgoingContext(ctx, md), timeout)
+		tracingOn := Enabled()
+		var span trace.Span
+		if tracingOn {
+			ctx, span = otel.Tracer("goflow/grpc").Start(ctx, method)
+			defer span.End()
+			if cc != nil {
+				span.SetAttributes(attribute.String("server.address", cc.Target()))
+			}
+			md, _ := metadata.FromOutgoingContext(ctx)
+			md = md.Copy()
+			otel.GetTextMapPropagator().Inject(ctx, incomingCarrier{md})
+			ctx = metadata.NewOutgoingContext(ctx, md)
+		}
+		ctx, cancel := context.WithTimeout(ctx, timeout)
 		defer cancel()
 		err := invoker(ctx, method, req, reply, cc, opts...)
 		name := method[strings.LastIndex(method, "/")+1:]
@@ -109,7 +131,7 @@ func UnaryClientInterceptorWithTimeout(timeout time.Duration) grpc.UnaryClientIn
 			}
 			timer.Stop()
 		}
-		if err != nil {
+		if tracingOn && err != nil {
 			span.RecordError(err)
 			span.SetStatus(codes.Error, status.Code(err).String())
 		}

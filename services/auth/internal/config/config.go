@@ -28,7 +28,7 @@ type GRPCServer struct {
 }
 
 type LogConfig struct {
-	Level  string `yaml:"level"  env-default:"info"`
+	Level  string `yaml:"level"  env:"LOG_LEVEL" env-default:"info"`
 	Output string `yaml:"output" env-default:"stdout"`
 	File   string `yaml:"file"`
 }

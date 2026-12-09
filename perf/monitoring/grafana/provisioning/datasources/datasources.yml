@@ -22,3 +22,9 @@ datasources:
       database: results
       sslmode: disable
       postgresVersion: 1600
+
+  - name: Tempo
+    type: tempo
+    uid: tempo
+    access: proxy
+    url: http://tempo:3200

@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -27,9 +28,10 @@ func getGatewayURL() string {
 }
 
 type httpClient struct {
-	baseURL string
-	client  *http.Client
-	token   string
+	baseURL  string
+	client   *http.Client
+	token    string
+	traceIDs []string
 }
 
 func newHTTPClient(baseURL string) *httpClient {
@@ -66,6 +68,10 @@ func (c *httpClient) do(method, path string, body interface{}, target interface{
 		return 0, fmt.Errorf("execute request: %w", err)
 	}
 	defer resp.Body.Close()
+
+	if tid := strings.TrimSpace(resp.Header.Get("X-Trace-ID")); tid != "" {
+		c.traceIDs = append(c.traceIDs, tid)
+	}
 
 	respBytes, err := io.ReadAll(resp.Body)
 	if err != nil {
@@ -395,6 +401,15 @@ func TestE2E_CompanyTransferAndStatementFlow(t *testing.T) {
 			assert.Equal(t, transferAmount, statementResp.TotalCredit)
 			assert.Equal(t, expectedClosingBalance, statementResp.ClosingBalance)
 			assert.Len(t, statementResp.Entries, 2)
+		})
+
+		a.Step("Assert 9: Проверка наличия X-Trace-ID в ответах Gateway", func(a *allure.Context) {
+			allTraces := append(append([]string{}, clientA.traceIDs...), clientB.traceIDs...)
+			require.NotEmpty(t, allTraces)
+			for _, tid := range allTraces {
+				assert.Len(t, tid, 32)
+			}
+			t.Logf("collected %d trace IDs: %s", len(allTraces), strings.Join(allTraces, ", "))
 		})
 	},
 		allure.WithParentSuite("E2E Тестирование платформы"),

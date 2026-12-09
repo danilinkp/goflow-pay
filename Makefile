@@ -122,7 +122,7 @@ test-integration:
 .PHONY:
 test-e2e:
 	@echo "=== Запуск Сквозного E2E тестирования (Black-Box через Gateway HTTP API) ==="
-	@./scripts/test_stand_up.sh && ./scripts/run_e2e_client.sh ; STATUS=$$? ; ./scripts/test_stand_down.sh ; exit $$STATUS
+	@./scripts/test_stand_up.sh && ./scripts/run_e2e_client.sh ; STATUS=$$? ; ./scripts/export_ci_traces.sh reports/traces || true ; ./scripts/test_stand_down.sh ; exit $$STATUS
 
 .PHONY: test-stand-up
 test-stand-up:
@@ -322,6 +322,17 @@ lr4-soak-all:
 
 lr4-load:
 	./perf/lr4-load/load.sh $(abspath $(DIR))
+
+# ЛР6 ТИОПО: трассировка, расширенное логирование и ресурсы мониторинга
+.PHONY: lr6-smoke lr6-run lr6-report
+lr6-smoke:
+	./perf/lr6-observability/run_matrix.sh smoke
+
+lr6-run:
+	./perf/lr6-observability/run_matrix.sh full
+
+lr6-report:
+	python3 ./perf/lr6-observability/report.py $(abspath $(DIR))
 
 .PHONY: web-up web-down web-check
 web-up:

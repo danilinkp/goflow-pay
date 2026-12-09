@@ -79,12 +79,14 @@ e2e-tests:
     - ALLURE_RESULTS_DIR=reports/allure-results ./scripts/run_e2e_client.sh
   after_script:
     - chmod -R 777 reports/allure-results || true
+    - ./scripts/export_ci_traces.sh reports/traces || true
     - docker compose -f docker-compose.test.yml logs --no-color stand-init auth accounts transactions gateway > reports/e2e-stand.log 2>&1 || true
     - docker compose -f docker-compose.test.yml down -v
   artifacts:
     when: always
     paths:
       - reports/allure-results/
+      - reports/traces/
       - reports/e2e-stand.log
     expire_in: 1 day
 
