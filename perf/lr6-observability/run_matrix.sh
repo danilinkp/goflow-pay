@@ -22,7 +22,7 @@ docker compose -p goflow-load -f "${LR4_DIR}/compose.sut.yml" build
 if [[ "${MODE}" == "smoke" ]]; then
     SCENARIOS=("smoke:0.1")
 else
-    SCENARIOS=("ramp:0" "stress:0" "soak:0" "soak:0.1" "soak:0.2")
+    SCENARIOS=("ramp:0" "stress:0" "soak:0")
 fi
 
 # 4 вариации по ТИОПО ЛР6: (a) tracing_on, (b) tracing_off, (c) logging_extended, (d) logging_default
