@@ -55,8 +55,11 @@ OUT="${OUT_BASE}/${OUT_DIR_NAME}"
 mkdir -p "${OUT}"
 chmod 777 "${OUT}"
 
-echo "--> Сбор 15 с фона до нагрузки"
-sleep 15
+PRE_WAIT="${PRE_LOAD_WAIT:-15}"
+POST_WAIT="${POST_LOAD_WAIT:-30}"
+
+echo "--> Сбор ${PRE_WAIT} с фона до нагрузки"
+sleep "${PRE_WAIT}"
 
 START_TIME="$(date +%s)"
 FROM_MS=$(((START_TIME - 15) * 1000))
@@ -105,8 +108,8 @@ K6_EXIT=$?
 set -e
 
 END_TIME="$(date +%s)"
-echo "--> Сбор 30 с метрик восстановления после нагрузки (k6 exit: ${K6_EXIT})"
-sleep 30
+echo "--> Сбор ${POST_WAIT} с метрик восстановления после нагрузки (k6 exit: ${K6_EXIT})"
+sleep "${POST_WAIT}"
 
 GIT_COMMIT="$(git -C "${REPO_ROOT}" rev-parse HEAD 2>/dev/null || echo "unknown")"
 python3 -c "
