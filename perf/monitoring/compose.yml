@@ -96,6 +96,7 @@ services:
     command: ["-config.file=/etc/tempo/tempo.yaml"]
     ports:
       - "3200:3200"
+      - "127.0.0.1:4318:4318"
     volumes:
       - ./tempo/tempo.yaml:/etc/tempo/tempo.yaml:ro
       - tempo-data:/var/tempo
