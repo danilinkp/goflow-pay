@@ -114,6 +114,71 @@ COMMIT;
 EOF
 } | docker compose -p goflow-mon -f "${MON_COMPOSE}" exec -T results-db psql -U results -d results -v ON_ERROR_STOP=1 >/dev/null
 
+python3 - "${RUN_DIR}" "${TESTID}" <<'PY' | docker compose -p goflow-mon -f "${MON_COMPOSE}" exec -T results-db psql -U results -d results -v ON_ERROR_STOP=1 >/dev/null
+import json, os, sys
+
+run_dir, testid = sys.argv[1], sys.argv[2]
+tid = testid.replace("'", "''")
+
+print("""
+CREATE TABLE IF NOT EXISTS lr6_resources (
+  testid text references lr4_runs on delete cascade,
+  group_name text,
+  service text,
+  cpu_min double precision,
+  cpu_mean double precision,
+  cpu_median double precision,
+  cpu_p95 double precision,
+  cpu_max double precision,
+  cpu_seconds double precision,
+  ram_min_mb double precision,
+  ram_mean_mb double precision,
+  ram_median_mb double precision,
+  ram_p95_mb double precision,
+  ram_max_mb double precision,
+  disk_read_kbps double precision,
+  disk_write_kbps double precision,
+  net_rx_kbps double precision,
+  net_tx_kbps double precision,
+  primary key (testid, group_name, service)
+);
+BEGIN;
+DELETE FROM lr6_resources WHERE testid = '%s';
+""" % tid)
+
+def emit(group_name, path, skip_services=set(), only_services=None):
+    if not os.path.exists(path):
+        return
+    with open(path, "r", encoding="utf-8") as f:
+        data = json.load(f)
+    for svc, m in data.items():
+        if svc in skip_services:
+            continue
+        if only_services is not None and svc not in only_services:
+            continue
+        c = m.get("cpu_cores", {})
+        r = m.get("ram_bytes", {})
+        dr = m.get("disk_read_Bps", {})
+        dw = m.get("disk_write_Bps", {})
+        nr = m.get("net_rx_Bps", {})
+        nt = m.get("net_tx_Bps", {})
+        s_esc = svc.replace("'", "''")
+        print(
+            f"INSERT INTO lr6_resources VALUES ('{tid}', '{group_name}', '{s_esc}', "
+            f"{c.get('min',0)}, {c.get('mean',0)}, {c.get('median',0)}, {c.get('p95',0)}, {c.get('max',0)}, {m.get('cpu_seconds_total',0)}, "
+            f"{r.get('min',0)/1048576.0}, {r.get('mean',0)/1048576.0}, {r.get('median',0)/1048576.0}, {r.get('p95',0)/1048576.0}, {r.get('max',0)/1048576.0}, "
+            f"{dr.get('mean',0)/1024.0}, {dw.get('mean',0)/1024.0}, {nr.get('mean',0)/1024.0}, {nt.get('mean',0)/1024.0}) "
+            f"ON CONFLICT (testid, group_name, service) DO NOTHING;"
+        )
+
+sut_path = os.path.join(run_dir, "resources.json")
+mon_path = os.path.join(run_dir, "monitoring_resources.json")
+emit("sut", sut_path, skip_services={"postgres-exporter"})
+emit("monitoring", mon_path)
+emit("monitoring", sut_path, only_services={"postgres-exporter"})
+print("COMMIT;")
+PY
+
 FROM_MS=$(((START_TS - 15) * 1000))
 TO_MS=$(((END_TS + 30) * 1000))
 echo "--> Ссылка на дашборд ЛР4:"

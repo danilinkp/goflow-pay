@@ -430,5 +430,4 @@ make web-load SCENARIO=ratelimit           # проверка limit_req
 - E2E с трейсингом в Tempo и выгрузкой трасс в `reports/traces/`: `make test-e2e` (в GitLab CI артефакт `reports/traces/` сохраняется в job `e2e-tests`).
 - Быстрая проверка матрицы (4 вариации на `smoke`): `make lr6-smoke`.
 - Полная матрица сценариев ЛР4 в 4 вариациях (`tracing_on`, `tracing_off`, `logging_extended`, `logging_default`): `make lr6-run`.
-- Пересборка отчёта по готовому батчу: `make lr6-report DIR=perf/results/lr6/latest`.
-- Итоги: `perf/results/lr6/latest/REPORT.md`, `report.json`, графики в `charts/` и дашборд Grafana `http://localhost:3000/d/lr6-compare`.
+- Отчёт и сравнение ресурсов: дашборд Grafana `http://localhost:3000/d/lr6-compare` (данные загружаются в `results-db` и Prometheus; просмотр трасс — в Explore → `Tempo`).

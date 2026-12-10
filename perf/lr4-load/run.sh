@@ -158,6 +158,7 @@ p = '${OUT}/run.json'
 with open(p, 'r', encoding='utf-8') as f:
     d = json.load(f)
 d['variant'] = '${LR6_VARIANT:-}'
+d['batch_id'] = '${LR6_BATCH_ID:-}'
 d['otel_endpoint'] = '${LR6_OTEL_ENDPOINT:-}'
 d['log_level'] = '${LR6_LOG_LEVEL:-warn}'
 d['app_mem_limit'] = '${LR4_APP_MEM_LIMIT:-64m}'

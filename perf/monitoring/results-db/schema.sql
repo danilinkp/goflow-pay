@@ -128,3 +128,25 @@ CREATE TABLE IF NOT EXISTS lr4_samples (
 
 CREATE INDEX IF NOT EXISTS idx_lr4_samples_testid_metric_ts ON lr4_samples (testid, metric, ts);
 CREATE INDEX IF NOT EXISTS idx_lr4_samples_testid_kind ON lr4_samples (testid, kind);
+
+CREATE TABLE IF NOT EXISTS lr6_resources (
+  testid text references lr4_runs on delete cascade,
+  group_name text,
+  service text,
+  cpu_min double precision,
+  cpu_mean double precision,
+  cpu_median double precision,
+  cpu_p95 double precision,
+  cpu_max double precision,
+  cpu_seconds double precision,
+  ram_min_mb double precision,
+  ram_mean_mb double precision,
+  ram_median_mb double precision,
+  ram_p95_mb double precision,
+  ram_max_mb double precision,
+  disk_read_kbps double precision,
+  disk_write_kbps double precision,
+  net_rx_kbps double precision,
+  net_tx_kbps double precision,
+  primary key (testid, group_name, service)
+);
