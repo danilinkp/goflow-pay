@@ -33,12 +33,12 @@ else
     SCENARIOS=("ramp:0" "stress:0" "soak:0")
 fi
 
-# 4 вариации по ТИОПО ЛР6: (a) tracing_on, (b) tracing_off, (c) logging_extended, (d) logging_default
 VARIANTS=(
-    "tracing_on|http://tempo:4318|warn"
     "tracing_off||warn"
-    "logging_extended||debug"
     "logging_default||warn"
+    "logging_extended||debug"
+    "tracing_on|http://tempo:4318|warn"
+    "tracing_and_logging|http://tempo:4318|debug"
 )
 
 TRACES_CHECKED=0
