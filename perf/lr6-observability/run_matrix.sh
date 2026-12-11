@@ -6,8 +6,10 @@ REPO_ROOT="$(cd "${SCRIPT_DIR}/../.." && pwd)"
 LR4_DIR="${REPO_ROOT}/perf/lr4-load"
 MODE="${1:-smoke}"
 if [[ "${MODE}" == "soak" ]]; then
-    export SOAK_VUS="${SOAK_VUS:-50}"
+    export SOAK_VUS="${SOAK_VUS:-110}"
     export SOAK_DURATION="${SOAK_DURATION:-35s}"
+    export LR4_GATEWAY_GRPC_TIMEOUT="${LR4_GATEWAY_GRPC_TIMEOUT:-15s}"
+    export LR4_GATEWAY_HTTP_TIMEOUT="${LR4_GATEWAY_HTTP_TIMEOUT:-20s}"
 fi
 
 # shellcheck source=/dev/null
