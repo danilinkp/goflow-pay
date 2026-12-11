@@ -8,7 +8,7 @@ import urllib.request
 
 QUERIES = {
     "app_cpu_pct": 'sum(rate(container_cpu_usage_seconds_total{container_label_com_docker_compose_project="goflow-load",container_label_com_docker_compose_service=~"gateway|auth|accounts|transactions"}[15s])) * 100',
-    "app_ram_bytes": 'sum(last_over_time(container_memory_working_set_bytes{container_label_com_docker_compose_project="goflow-load",container_label_com_docker_compose_service=~"gateway|auth|accounts|transactions"}[15s]))',
+    "app_ram_bytes": 'sum(last_over_time(container_memory_rss{container_label_com_docker_compose_project="goflow-load",container_label_com_docker_compose_service=~"gateway|auth|accounts|transactions"}[15s]))',
     "pg_cpu_pct": 'sum(rate(container_cpu_usage_seconds_total{container_label_com_docker_compose_project="goflow-load",container_label_com_docker_compose_service="postgres"}[15s])) * 100',
     "pg_ram_bytes": 'sum(last_over_time(container_memory_working_set_bytes{container_label_com_docker_compose_project="goflow-load",container_label_com_docker_compose_service="postgres"}[15s]))',
     "tempo_cpu_pct": 'sum(rate(container_cpu_usage_seconds_total{container_label_com_docker_compose_project="goflow-mon",container_label_com_docker_compose_service="tempo"}[15s])) * 100',
