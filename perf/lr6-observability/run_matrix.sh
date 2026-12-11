@@ -5,6 +5,10 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/../.." && pwd)"
 LR4_DIR="${REPO_ROOT}/perf/lr4-load"
 MODE="${1:-smoke}"
+if [[ "${MODE}" == "soak" ]]; then
+    export SOAK_VUS="${SOAK_VUS:-50}"
+    export SOAK_DURATION="${SOAK_DURATION:-35s}"
+fi
 
 # shellcheck source=/dev/null
 source "${SCRIPT_DIR}/profiles.env"
@@ -23,8 +27,6 @@ if [[ "${MODE}" == "smoke" ]]; then
     SCENARIOS=("smoke:0.1")
 elif [[ "${MODE}" == "soak" ]]; then
     SCENARIOS=("soak:0")
-    export SOAK_VUS="${SOAK_VUS:-50}"
-    export SOAK_DURATION="${SOAK_DURATION:-35s}"
 else
     SCENARIOS=("ramp:0" "stress:0" "soak:0")
 fi
