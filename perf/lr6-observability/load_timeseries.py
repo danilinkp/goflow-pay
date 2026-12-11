@@ -8,14 +8,14 @@ import urllib.request
 
 QUERIES = {
     "app_cpu_pct": 'sum(rate(container_cpu_usage_seconds_total{container_label_com_docker_compose_project="goflow-load",container_label_com_docker_compose_service=~"gateway|auth|accounts|transactions"}[15s])) * 100',
-    "app_ram_bytes": 'sum(container_memory_working_set_bytes{container_label_com_docker_compose_project="goflow-load",container_label_com_docker_compose_service=~"gateway|auth|accounts|transactions"})',
+    "app_ram_bytes": 'sum(last_over_time(container_memory_working_set_bytes{container_label_com_docker_compose_project="goflow-load",container_label_com_docker_compose_service=~"gateway|auth|accounts|transactions"}[15s]))',
     "pg_cpu_pct": 'sum(rate(container_cpu_usage_seconds_total{container_label_com_docker_compose_project="goflow-load",container_label_com_docker_compose_service="postgres"}[15s])) * 100',
-    "pg_ram_bytes": 'sum(container_memory_working_set_bytes{container_label_com_docker_compose_project="goflow-load",container_label_com_docker_compose_service="postgres"})',
+    "pg_ram_bytes": 'sum(last_over_time(container_memory_working_set_bytes{container_label_com_docker_compose_project="goflow-load",container_label_com_docker_compose_service="postgres"}[15s]))',
     "tempo_cpu_pct": 'sum(rate(container_cpu_usage_seconds_total{container_label_com_docker_compose_project="goflow-mon",container_label_com_docker_compose_service="tempo"}[15s])) * 100',
-    "tempo_ram_bytes": 'sum(container_memory_working_set_bytes{container_label_com_docker_compose_project="goflow-mon",container_label_com_docker_compose_service="tempo"})',
+    "tempo_ram_bytes": 'sum(last_over_time(container_memory_working_set_bytes{container_label_com_docker_compose_project="goflow-mon",container_label_com_docker_compose_service="tempo"}[15s]))',
     "prom_cpu_pct": 'sum(rate(container_cpu_usage_seconds_total{container_label_com_docker_compose_project="goflow-mon",container_label_com_docker_compose_service="prometheus"}[15s])) * 100',
-    "prom_ram_bytes": 'sum(container_memory_working_set_bytes{container_label_com_docker_compose_project="goflow-mon",container_label_com_docker_compose_service="prometheus"})',
-    "grafana_ram_bytes": 'sum(container_memory_working_set_bytes{container_label_com_docker_compose_project="goflow-mon",container_label_com_docker_compose_service="grafana"})',
+    "prom_ram_bytes": 'sum(last_over_time(container_memory_working_set_bytes{container_label_com_docker_compose_project="goflow-mon",container_label_com_docker_compose_service="prometheus"}[15s]))',
+    "grafana_ram_bytes": 'sum(last_over_time(container_memory_working_set_bytes{container_label_com_docker_compose_project="goflow-mon",container_label_com_docker_compose_service="grafana"}[15s]))',
     "cadvisor_cpu_pct": 'sum(rate(container_cpu_usage_seconds_total{container_label_com_docker_compose_project="goflow-mon",container_label_com_docker_compose_service="cadvisor"}[15s])) * 100',
 }
 

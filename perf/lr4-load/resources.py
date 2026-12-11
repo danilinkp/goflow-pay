@@ -11,7 +11,7 @@ def build_queries(project: str) -> dict[str, str]:
     flt = f'container_label_com_docker_compose_project="{project}",container_label_com_docker_compose_service!=""'
     return {
         "cpu_cores": f'sum by (svc) (label_replace(rate(container_cpu_usage_seconds_total{{{flt}}}[15s]), "svc", "$1", "container_label_com_docker_compose_service", "(.*)"))',
-        "ram_bytes": f'sum by (svc) (label_replace(container_memory_working_set_bytes{{{flt}}}, "svc", "$1", "container_label_com_docker_compose_service", "(.*)"))',
+        "ram_bytes": f'sum by (svc) (label_replace(last_over_time(container_memory_working_set_bytes{{{flt}}}[15s]), "svc", "$1", "container_label_com_docker_compose_service", "(.*)"))',
         "disk_read_Bps": f'sum by (svc) (label_replace(rate(container_blkio_device_usage_total{{operation="Read",{flt}}}[15s]), "svc", "$1", "container_label_com_docker_compose_service", "(.*)"))',
         "disk_write_Bps": f'sum by (svc) (label_replace(rate(container_blkio_device_usage_total{{operation="Write",{flt}}}[15s]), "svc", "$1", "container_label_com_docker_compose_service", "(.*)"))',
         "net_rx_Bps": f'sum by (svc) (label_replace(rate(container_network_receive_bytes_total{{{flt}}}[15s]), "svc", "$1", "container_label_com_docker_compose_service", "(.*)"))',
