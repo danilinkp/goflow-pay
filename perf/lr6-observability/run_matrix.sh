@@ -21,6 +21,10 @@ docker compose -p goflow-load -f "${LR4_DIR}/compose.sut.yml" build
 
 if [[ "${MODE}" == "smoke" ]]; then
     SCENARIOS=("smoke:0.1")
+elif [[ "${MODE}" == "soak" ]]; then
+    SCENARIOS=("soak:0")
+    export SOAK_VUS="${SOAK_VUS:-50}"
+    export SOAK_DURATION="${SOAK_DURATION:-35s}"
 else
     SCENARIOS=("ramp:0" "stress:0" "soak:0")
 fi
@@ -96,4 +100,18 @@ PY
 
 python3 "${SCRIPT_DIR}/load_timeseries.py" "${BATCH_DIR}"
 ln -sfn "${BATCH_ID}" "${REPO_ROOT}/perf/results/lr6/latest"
-echo "--> Отчёт ЛР6 в Grafana: http://localhost:3000/d/lr6-compare?var-batch=${BATCH_ID}"
+python3 - "${BATCH_DIR}" "${BATCH_ID}" "${MODE}" <<'PY'
+import json, os, sys
+batch_dir, batch_id, mode = sys.argv[1], sys.argv[2], sys.argv[3]
+starts, durs = [], []
+for root, _, files in os.walk(batch_dir):
+    if "run.json" in files:
+        rj = json.load(open(os.path.join(root, "run.json")))
+        starts.append(int(rj["start"]))
+        durs.append(int(rj["end"]) - int(rj["start"]))
+if starts:
+    t0 = min(starts)
+    t1 = t0 + max(durs) + 10
+    uid = "lr6-soak" if mode == "soak" else "lr6-compare"
+    print(f"--> Отчёт ЛР6 в Grafana: http://localhost:3000/d/{uid}?var-batch={batch_id}&from={(t0-5)*1000}&to={t1*1000}")
+PY

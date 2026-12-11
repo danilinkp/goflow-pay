@@ -324,9 +324,12 @@ lr4-load:
 	./perf/lr4-load/load.sh $(abspath $(DIR))
 
 # ЛР6 ТИОПО: трассировка, расширенное логирование и ресурсы мониторинга
-.PHONY: lr6-smoke lr6-run lr6-import-traces
+.PHONY: lr6-smoke lr6-soak lr6-run lr6-import-traces
 lr6-smoke:
 	./perf/lr6-observability/run_matrix.sh smoke
+
+lr6-soak:
+	./perf/lr6-observability/run_matrix.sh soak
 
 lr6-run:
 	./perf/lr6-observability/run_matrix.sh full
