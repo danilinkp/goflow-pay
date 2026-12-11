@@ -1,29 +1,46 @@
 {
   "uid": "lr6-compare",
-  "title": "ЛР6: Трейсинг, логирование и ресурсы мониторинга",
+  "title": "ЛР6 — GoFlow Pay — трассировка и логирование",
   "schemaVersion": 39,
-  "version": 3,
+  "version": 4,
   "editable": true,
-  "refresh": "10s",
-  "time": { "from": "now-1h", "to": "now" },
+  "refresh": "",
+  "time": {
+    "from": "2026-12-10T19:49:10.000Z",
+    "to": "2026-12-10T19:51:50.000Z"
+  },
   "templating": {
     "list": [
       {
         "name": "batch",
-        "label": "Серия",
+        "label": "Эксперимент",
         "type": "query",
-        "datasource": { "type": "postgres", "uid": "resultsdb" },
+        "datasource": {
+          "type": "postgres",
+          "uid": "resultsdb"
+        },
         "query": "SELECT DISTINCT meta->>'batch_id' FROM lr4_runs WHERE coalesce(meta->>'batch_id', '') <> '' ORDER BY 1 DESC;",
-        "current": {},
+        "current": {
+          "selected": true,
+          "text": "20261210-224846-full",
+          "value": "20261210-224846-full"
+        },
         "refresh": 1
       },
       {
         "name": "scenario",
         "label": "Сценарий",
         "type": "query",
-        "datasource": { "type": "postgres", "uid": "resultsdb" },
-        "query": "SELECT DISTINCT scenario FROM lr4_runs WHERE coalesce(meta->>'variant', '') <> '' AND ('$batch' = '' OR meta->>'batch_id' = '$batch') ORDER BY 1;",
-        "current": {},
+        "datasource": {
+          "type": "postgres",
+          "uid": "resultsdb"
+        },
+        "query": "SELECT DISTINCT scenario FROM lr4_runs WHERE coalesce(meta->>'batch_id', '') = '$batch' ORDER BY 1;",
+        "current": {
+          "selected": true,
+          "text": "ramp",
+          "value": "ramp"
+        },
         "refresh": 1
       }
     ]
@@ -31,135 +48,645 @@
   "panels": [
     {
       "id": 1,
-      "title": "Пропускная способность (RPS) по вариациям",
-      "type": "barchart",
-      "datasource": { "type": "postgres", "uid": "resultsdb" },
-      "gridPos": { "x": 0, "y": 0, "w": 12, "h": 7 },
+      "title": "Загрузка процессора GoFlow Pay",
+      "type": "timeseries",
+      "datasource": {
+        "type": "postgres",
+        "uid": "resultsdb"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 12,
+        "h": 7
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "custom": {
+            "lineWidth": 2,
+            "fillOpacity": 0,
+            "showPoints": "never",
+            "spanNulls": true
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
       "targets": [
         {
           "refId": "A",
-          "format": "table",
+          "format": "time_series",
           "rawQuery": true,
-          "rawSql": "SELECT r.meta->>'variant' AS variant, round(avg(s.reqs / GREATEST(extract(epoch FROM (r.finished_at - r.started_at)), 1))::numeric, 2) AS rps FROM lr4_runs r JOIN (SELECT testid, count(*) AS reqs FROM lr4_samples WHERE metric = 'http_req_duration' GROUP BY testid) s ON s.testid = r.testid WHERE coalesce(r.meta->>'variant', '') <> '' AND ('$batch' = '' OR r.meta->>'batch_id' = '$batch') AND r.scenario = '$scenario' GROUP BY r.meta->>'variant' ORDER BY 1;"
+          "rawSql": "WITH base AS (\n  SELECT min(started_at) AS t0 FROM lr4_runs\n  WHERE coalesce(meta->>'batch_id', '') = '$batch'\n)\nSELECT\n  base.t0 + (ts.t_sec * interval '1 second') AS time,\n  CASE r.meta->>'variant'\n  WHEN 'tracing_off' THEN 'Обычный (без трассировки)'\n  WHEN 'tracing_on' THEN 'С трассировкой'\n  WHEN 'logging_extended' THEN 'С расширенным логированием'\n  WHEN 'logging_default' THEN 'Логирование по умолчанию'\n  ELSE r.meta->>'variant'\nEND AS metric,\n  ts.value\nFROM lr4_runs r\nCROSS JOIN base\nJOIN lr6_timeseries ts ON ts.testid = r.testid AND ts.metric = 'app_cpu_pct'\nWHERE coalesce(r.meta->>'batch_id', '') = '$batch'\n  AND r.scenario = '$scenario'\nORDER BY 1, 2;"
         }
       ]
     },
     {
       "id": 2,
-      "title": "Задержки p50 / p95 / p99 (мс) по вариациям",
-      "type": "barchart",
-      "datasource": { "type": "postgres", "uid": "resultsdb" },
-      "gridPos": { "x": 12, "y": 0, "w": 12, "h": 7 },
+      "title": "Используемая приложением память",
+      "type": "timeseries",
+      "datasource": {
+        "type": "postgres",
+        "uid": "resultsdb"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 0,
+        "w": 12,
+        "h": 7
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes",
+          "custom": {
+            "lineWidth": 2,
+            "fillOpacity": 0,
+            "showPoints": "never",
+            "spanNulls": true
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
       "targets": [
         {
           "refId": "A",
-          "format": "table",
+          "format": "time_series",
           "rawQuery": true,
-          "rawSql": "SELECT r.meta->>'variant' AS variant, percentile_cont(0.50) WITHIN GROUP (ORDER BY s.value) AS p50, percentile_cont(0.95) WITHIN GROUP (ORDER BY s.value) AS p95, percentile_cont(0.99) WITHIN GROUP (ORDER BY s.value) AS p99 FROM lr4_runs r JOIN lr4_samples s ON s.testid = r.testid WHERE s.metric = 'http_req_duration' AND coalesce(r.meta->>'variant', '') <> '' AND ('$batch' = '' OR r.meta->>'batch_id' = '$batch') AND r.scenario = '$scenario' GROUP BY r.meta->>'variant' ORDER BY 1;"
+          "rawSql": "WITH base AS (\n  SELECT min(started_at) AS t0 FROM lr4_runs\n  WHERE coalesce(meta->>'batch_id', '') = '$batch'\n)\nSELECT\n  base.t0 + (ts.t_sec * interval '1 second') AS time,\n  CASE r.meta->>'variant'\n  WHEN 'tracing_off' THEN 'Обычный (без трассировки)'\n  WHEN 'tracing_on' THEN 'С трассировкой'\n  WHEN 'logging_extended' THEN 'С расширенным логированием'\n  WHEN 'logging_default' THEN 'Логирование по умолчанию'\n  ELSE r.meta->>'variant'\nEND AS metric,\n  ts.value\nFROM lr4_runs r\nCROSS JOIN base\nJOIN lr6_timeseries ts ON ts.testid = r.testid AND ts.metric = 'app_ram_bytes'\nWHERE coalesce(r.meta->>'batch_id', '') = '$batch'\n  AND r.scenario = '$scenario'\nORDER BY 1, 2;"
         }
       ]
     },
     {
       "id": 3,
-      "title": "App CPU (секунды) по сервисам и вариациям",
-      "type": "barchart",
-      "datasource": { "type": "postgres", "uid": "resultsdb" },
-      "gridPos": { "x": 0, "y": 7, "w": 12, "h": 7 },
+      "title": "Успешные запросы в секунду",
+      "type": "timeseries",
+      "datasource": {
+        "type": "postgres",
+        "uid": "resultsdb"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 7,
+        "w": 12,
+        "h": 7
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "reqps",
+          "custom": {
+            "lineWidth": 2,
+            "fillOpacity": 0,
+            "showPoints": "never",
+            "spanNulls": true
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
       "targets": [
         {
           "refId": "A",
-          "format": "table",
+          "format": "time_series",
           "rawQuery": true,
-          "rawSql": "SELECT r.meta->>'variant' AS variant, round(avg(res.cpu_seconds) FILTER (WHERE res.service = 'gateway')::numeric, 2) AS gateway, round(avg(res.cpu_seconds) FILTER (WHERE res.service = 'auth')::numeric, 2) AS auth, round(avg(res.cpu_seconds) FILTER (WHERE res.service = 'accounts')::numeric, 2) AS accounts, round(avg(res.cpu_seconds) FILTER (WHERE res.service = 'transactions')::numeric, 2) AS transactions FROM lr4_runs r JOIN lr6_resources res ON res.testid = r.testid AND res.group_name = 'sut' WHERE coalesce(r.meta->>'variant', '') <> '' AND ('$batch' = '' OR r.meta->>'batch_id' = '$batch') AND r.scenario = '$scenario' GROUP BY r.meta->>'variant' ORDER BY 1;"
+          "rawSql": "WITH base AS (\n  SELECT min(started_at) AS t0 FROM lr4_runs\n  WHERE coalesce(meta->>'batch_id', '') = '$batch'\n)\nSELECT\n  base.t0 + ((floor(extract(epoch FROM (s.ts - r.started_at)) / 5.0) * 5) * interval '1 second') AS time,\n  CASE r.meta->>'variant'\n  WHEN 'tracing_off' THEN 'Обычный (без трассировки)'\n  WHEN 'tracing_on' THEN 'С трассировкой'\n  WHEN 'logging_extended' THEN 'С расширенным логированием'\n  WHEN 'logging_default' THEN 'Логирование по умолчанию'\n  ELSE r.meta->>'variant'\nEND AS metric,\n  count(*) / 5.0 AS value\nFROM lr4_runs r\nCROSS JOIN base\nJOIN lr4_samples s ON s.testid = r.testid\nWHERE coalesce(r.meta->>'batch_id', '') = '$batch'\n  AND r.scenario = '$scenario'\n  AND s.metric = 'http_req_duration' AND coalesce(s.expected, true) = true\nGROUP BY 1, 2\nORDER BY 1, 2;"
         }
       ]
     },
     {
       "id": 4,
-      "title": "App RAM mean (MB) по сервисам и вариациям",
-      "type": "barchart",
-      "datasource": { "type": "postgres", "uid": "resultsdb" },
-      "gridPos": { "x": 12, "y": 7, "w": 12, "h": 7 },
+      "title": "p95 времени ответа",
+      "type": "timeseries",
+      "datasource": {
+        "type": "postgres",
+        "uid": "resultsdb"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 7,
+        "w": 12,
+        "h": 7
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ms",
+          "custom": {
+            "lineWidth": 2,
+            "fillOpacity": 0,
+            "showPoints": "never",
+            "spanNulls": true
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
       "targets": [
         {
           "refId": "A",
-          "format": "table",
+          "format": "time_series",
           "rawQuery": true,
-          "rawSql": "SELECT r.meta->>'variant' AS variant, round(avg(res.ram_mean_mb) FILTER (WHERE res.service = 'gateway')::numeric, 1) AS gateway, round(avg(res.ram_mean_mb) FILTER (WHERE res.service = 'auth')::numeric, 1) AS auth, round(avg(res.ram_mean_mb) FILTER (WHERE res.service = 'accounts')::numeric, 1) AS accounts, round(avg(res.ram_mean_mb) FILTER (WHERE res.service = 'transactions')::numeric, 1) AS transactions FROM lr4_runs r JOIN lr6_resources res ON res.testid = r.testid AND res.group_name = 'sut' WHERE coalesce(r.meta->>'variant', '') <> '' AND ('$batch' = '' OR r.meta->>'batch_id' = '$batch') AND r.scenario = '$scenario' GROUP BY r.meta->>'variant' ORDER BY 1;"
+          "rawSql": "WITH base AS (\n  SELECT min(started_at) AS t0 FROM lr4_runs\n  WHERE coalesce(meta->>'batch_id', '') = '$batch'\n)\nSELECT\n  base.t0 + ((floor(extract(epoch FROM (s.ts - r.started_at)) / 5.0) * 5) * interval '1 second') AS time,\n  CASE r.meta->>'variant'\n  WHEN 'tracing_off' THEN 'Обычный (без трассировки)'\n  WHEN 'tracing_on' THEN 'С трассировкой'\n  WHEN 'logging_extended' THEN 'С расширенным логированием'\n  WHEN 'logging_default' THEN 'Логирование по умолчанию'\n  ELSE r.meta->>'variant'\nEND AS metric,\n  percentile_cont(0.95) WITHIN GROUP (ORDER BY s.value) AS value\nFROM lr4_runs r\nCROSS JOIN base\nJOIN lr4_samples s ON s.testid = r.testid\nWHERE coalesce(r.meta->>'batch_id', '') = '$batch'\n  AND r.scenario = '$scenario'\n  AND s.metric = 'http_req_duration'\nGROUP BY 1, 2\nORDER BY 1, 2;"
         }
       ]
     },
     {
       "id": 5,
-      "title": "Объём логов SUT (MB) по вариациям",
-      "type": "barchart",
-      "datasource": { "type": "postgres", "uid": "resultsdb" },
-      "gridPos": { "x": 0, "y": 14, "w": 8, "h": 7 },
+      "title": "Неожиданные ошибки в секунду",
+      "type": "timeseries",
+      "datasource": {
+        "type": "postgres",
+        "uid": "resultsdb"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 14,
+        "w": 12,
+        "h": 7
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "reqps",
+          "custom": {
+            "lineWidth": 2,
+            "fillOpacity": 0,
+            "showPoints": "never",
+            "spanNulls": true
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
       "targets": [
         {
           "refId": "A",
-          "format": "table",
+          "format": "time_series",
           "rawQuery": true,
-          "rawSql": "SELECT r.meta->>'variant' AS variant, round(avg((r.meta->>'sut_log_bytes')::numeric / 1048576.0), 2) AS log_mb FROM lr4_runs r WHERE coalesce(r.meta->>'variant', '') <> '' AND ('$batch' = '' OR r.meta->>'batch_id' = '$batch') AND r.scenario = '$scenario' GROUP BY r.meta->>'variant' ORDER BY 1;"
+          "rawSql": "WITH base AS (\n  SELECT min(started_at) AS t0 FROM lr4_runs\n  WHERE coalesce(meta->>'batch_id', '') = '$batch'\n)\nSELECT\n  base.t0 + ((floor(extract(epoch FROM (s.ts - r.started_at)) / 5.0) * 5) * interval '1 second') AS time,\n  CASE r.meta->>'variant'\n  WHEN 'tracing_off' THEN 'Обычный (без трассировки)'\n  WHEN 'tracing_on' THEN 'С трассировкой'\n  WHEN 'logging_extended' THEN 'С расширенным логированием'\n  WHEN 'logging_default' THEN 'Логирование по умолчанию'\n  ELSE r.meta->>'variant'\nEND AS metric,\n  count(*) / 5.0 AS value\nFROM lr4_runs r\nCROSS JOIN base\nJOIN lr4_samples s ON s.testid = r.testid\nWHERE coalesce(r.meta->>'batch_id', '') = '$batch'\n  AND r.scenario = '$scenario'\n  AND s.metric = 'http_req_duration' AND s.expected = false\nGROUP BY 1, 2\nORDER BY 1, 2;"
         }
       ]
     },
     {
       "id": 6,
-      "title": "Ресурсы мониторинга: CPU min / mean / max (cores)",
-      "type": "barchart",
-      "datasource": { "type": "postgres", "uid": "resultsdb" },
-      "gridPos": { "x": 8, "y": 14, "w": 8, "h": 7 },
+      "title": "Активные пользователи",
+      "type": "timeseries",
+      "datasource": {
+        "type": "postgres",
+        "uid": "resultsdb"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 14,
+        "w": 12,
+        "h": 7
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "custom": {
+            "lineWidth": 2,
+            "fillOpacity": 0,
+            "showPoints": "never",
+            "spanNulls": true
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
       "targets": [
         {
           "refId": "A",
-          "format": "table",
+          "format": "time_series",
           "rawQuery": true,
-          "rawSql": "SELECT res.service, round(min(res.cpu_min)::numeric, 4) AS min, round(avg(res.cpu_mean)::numeric, 4) AS mean, round(max(res.cpu_max)::numeric, 4) AS max FROM lr4_runs r JOIN lr6_resources res ON res.testid = r.testid AND res.group_name = 'monitoring' WHERE coalesce(r.meta->>'variant', '') <> '' AND ('$batch' = '' OR r.meta->>'batch_id' = '$batch') GROUP BY res.service ORDER BY res.service;"
+          "rawSql": "WITH base AS (\n  SELECT min(started_at) AS t0 FROM lr4_runs\n  WHERE coalesce(meta->>'batch_id', '') = '$batch'\n)\nSELECT\n  base.t0 + ((floor(extract(epoch FROM (s.ts - r.started_at)) / 5.0) * 5) * interval '1 second') AS time,\n  CASE r.meta->>'variant'\n  WHEN 'tracing_off' THEN 'Обычный (без трассировки)'\n  WHEN 'tracing_on' THEN 'С трассировкой'\n  WHEN 'logging_extended' THEN 'С расширенным логированием'\n  WHEN 'logging_default' THEN 'Логирование по умолчанию'\n  ELSE r.meta->>'variant'\nEND AS metric,\n  max(s.value) AS value\nFROM lr4_runs r\nCROSS JOIN base\nJOIN lr4_samples s ON s.testid = r.testid\nWHERE coalesce(r.meta->>'batch_id', '') = '$batch'\n  AND r.scenario = '$scenario'\n  AND s.metric = 'vus'\nGROUP BY 1, 2\nORDER BY 1, 2;"
         }
       ]
     },
     {
       "id": 7,
-      "title": "Ресурсы мониторинга: RAM min / mean / max (MB)",
-      "type": "barchart",
-      "datasource": { "type": "postgres", "uid": "resultsdb" },
-      "gridPos": { "x": 16, "y": 14, "w": 8, "h": 7 },
+      "title": "Загрузка процессора PostgreSQL",
+      "type": "timeseries",
+      "datasource": {
+        "type": "postgres",
+        "uid": "resultsdb"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 21,
+        "w": 12,
+        "h": 7
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "custom": {
+            "lineWidth": 2,
+            "fillOpacity": 0,
+            "showPoints": "never",
+            "spanNulls": true
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
       "targets": [
         {
           "refId": "A",
-          "format": "table",
+          "format": "time_series",
           "rawQuery": true,
-          "rawSql": "SELECT res.service, round(min(res.ram_min_mb)::numeric, 1) AS min_mb, round(avg(res.ram_mean_mb)::numeric, 1) AS mean_mb, round(max(res.ram_max_mb)::numeric, 1) AS max_mb FROM lr4_runs r JOIN lr6_resources res ON res.testid = r.testid AND res.group_name = 'monitoring' WHERE coalesce(r.meta->>'variant', '') <> '' AND ('$batch' = '' OR r.meta->>'batch_id' = '$batch') GROUP BY res.service ORDER BY res.service;"
+          "rawSql": "WITH base AS (\n  SELECT min(started_at) AS t0 FROM lr4_runs\n  WHERE coalesce(meta->>'batch_id', '') = '$batch'\n)\nSELECT\n  base.t0 + (ts.t_sec * interval '1 second') AS time,\n  CASE r.meta->>'variant'\n  WHEN 'tracing_off' THEN 'Обычный (без трассировки)'\n  WHEN 'tracing_on' THEN 'С трассировкой'\n  WHEN 'logging_extended' THEN 'С расширенным логированием'\n  WHEN 'logging_default' THEN 'Логирование по умолчанию'\n  ELSE r.meta->>'variant'\nEND AS metric,\n  ts.value\nFROM lr4_runs r\nCROSS JOIN base\nJOIN lr6_timeseries ts ON ts.testid = r.testid AND ts.metric = 'pg_cpu_pct'\nWHERE coalesce(r.meta->>'batch_id', '') = '$batch'\n  AND r.scenario = '$scenario'\nORDER BY 1, 2;"
         }
       ]
     },
     {
       "id": 8,
-      "title": "Мониторинг CPU в реальном времени (cores)",
+      "title": "Оперативная память PostgreSQL",
       "type": "timeseries",
-      "datasource": { "type": "prometheus", "uid": "prometheus" },
-      "gridPos": { "x": 0, "y": 21, "w": 12, "h": 7 },
+      "datasource": {
+        "type": "postgres",
+        "uid": "resultsdb"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 21,
+        "w": 12,
+        "h": 7
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes",
+          "custom": {
+            "lineWidth": 2,
+            "fillOpacity": 0,
+            "showPoints": "never",
+            "spanNulls": true
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
       "targets": [
         {
           "refId": "A",
-          "expr": "sum by (container_label_com_docker_compose_service) (rate(container_cpu_usage_seconds_total{container_label_com_docker_compose_project=\"goflow-mon\",container_label_com_docker_compose_service!=\"\"}[15s]))",
-          "legendFormat": "{{container_label_com_docker_compose_service}}"
+          "format": "time_series",
+          "rawQuery": true,
+          "rawSql": "WITH base AS (\n  SELECT min(started_at) AS t0 FROM lr4_runs\n  WHERE coalesce(meta->>'batch_id', '') = '$batch'\n)\nSELECT\n  base.t0 + (ts.t_sec * interval '1 second') AS time,\n  CASE r.meta->>'variant'\n  WHEN 'tracing_off' THEN 'Обычный (без трассировки)'\n  WHEN 'tracing_on' THEN 'С трассировкой'\n  WHEN 'logging_extended' THEN 'С расширенным логированием'\n  WHEN 'logging_default' THEN 'Логирование по умолчанию'\n  ELSE r.meta->>'variant'\nEND AS metric,\n  ts.value\nFROM lr4_runs r\nCROSS JOIN base\nJOIN lr6_timeseries ts ON ts.testid = r.testid AND ts.metric = 'pg_ram_bytes'\nWHERE coalesce(r.meta->>'batch_id', '') = '$batch'\n  AND r.scenario = '$scenario'\nORDER BY 1, 2;"
         }
       ]
     },
     {
       "id": 9,
-      "title": "Мониторинг RAM в реальном времени (bytes)",
+      "title": "Загрузка процессора Tempo",
       "type": "timeseries",
-      "datasource": { "type": "prometheus", "uid": "prometheus" },
-      "gridPos": { "x": 12, "y": 21, "w": 12, "h": 7 },
-      "fieldConfig": { "defaults": { "unit": "bytes" } },
+      "datasource": {
+        "type": "postgres",
+        "uid": "resultsdb"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 28,
+        "w": 12,
+        "h": 7
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "custom": {
+            "lineWidth": 2,
+            "fillOpacity": 0,
+            "showPoints": "never",
+            "spanNulls": true
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
       "targets": [
         {
           "refId": "A",
-          "expr": "sum by (container_label_com_docker_compose_service) (container_memory_working_set_bytes{container_label_com_docker_compose_project=\"goflow-mon\",container_label_com_docker_compose_service!=\"\"})",
-          "legendFormat": "{{container_label_com_docker_compose_service}}"
+          "format": "time_series",
+          "rawQuery": true,
+          "rawSql": "WITH base AS (\n  SELECT min(started_at) AS t0 FROM lr4_runs\n  WHERE coalesce(meta->>'batch_id', '') = '$batch'\n)\nSELECT\n  base.t0 + (ts.t_sec * interval '1 second') AS time,\n  CASE r.meta->>'variant'\n  WHEN 'tracing_off' THEN 'Обычный (без трассировки)'\n  WHEN 'tracing_on' THEN 'С трассировкой'\n  WHEN 'logging_extended' THEN 'С расширенным логированием'\n  WHEN 'logging_default' THEN 'Логирование по умолчанию'\n  ELSE r.meta->>'variant'\nEND AS metric,\n  ts.value\nFROM lr4_runs r\nCROSS JOIN base\nJOIN lr6_timeseries ts ON ts.testid = r.testid AND ts.metric = 'tempo_cpu_pct'\nWHERE coalesce(r.meta->>'batch_id', '') = '$batch'\n  AND r.scenario = '$scenario'\nORDER BY 1, 2;"
+        }
+      ]
+    },
+    {
+      "id": 10,
+      "title": "Оперативная память Tempo",
+      "type": "timeseries",
+      "datasource": {
+        "type": "postgres",
+        "uid": "resultsdb"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 28,
+        "w": 12,
+        "h": 7
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes",
+          "custom": {
+            "lineWidth": 2,
+            "fillOpacity": 0,
+            "showPoints": "never",
+            "spanNulls": true
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "format": "time_series",
+          "rawQuery": true,
+          "rawSql": "WITH base AS (\n  SELECT min(started_at) AS t0 FROM lr4_runs\n  WHERE coalesce(meta->>'batch_id', '') = '$batch'\n)\nSELECT\n  base.t0 + (ts.t_sec * interval '1 second') AS time,\n  CASE r.meta->>'variant'\n  WHEN 'tracing_off' THEN 'Обычный (без трассировки)'\n  WHEN 'tracing_on' THEN 'С трассировкой'\n  WHEN 'logging_extended' THEN 'С расширенным логированием'\n  WHEN 'logging_default' THEN 'Логирование по умолчанию'\n  ELSE r.meta->>'variant'\nEND AS metric,\n  ts.value\nFROM lr4_runs r\nCROSS JOIN base\nJOIN lr6_timeseries ts ON ts.testid = r.testid AND ts.metric = 'tempo_ram_bytes'\nWHERE coalesce(r.meta->>'batch_id', '') = '$batch'\n  AND r.scenario = '$scenario'\nORDER BY 1, 2;"
+        }
+      ]
+    },
+    {
+      "id": 11,
+      "title": "Использование процессора Prometheus",
+      "type": "timeseries",
+      "datasource": {
+        "type": "postgres",
+        "uid": "resultsdb"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 35,
+        "w": 12,
+        "h": 7
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "custom": {
+            "lineWidth": 2,
+            "fillOpacity": 0,
+            "showPoints": "never",
+            "spanNulls": true
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "format": "time_series",
+          "rawQuery": true,
+          "rawSql": "WITH base AS (\n  SELECT min(started_at) AS t0 FROM lr4_runs\n  WHERE coalesce(meta->>'batch_id', '') = '$batch'\n)\nSELECT\n  base.t0 + (ts.t_sec * interval '1 second') AS time,\n  CASE r.meta->>'variant'\n  WHEN 'tracing_off' THEN 'Обычный (без трассировки)'\n  WHEN 'tracing_on' THEN 'С трассировкой'\n  WHEN 'logging_extended' THEN 'С расширенным логированием'\n  WHEN 'logging_default' THEN 'Логирование по умолчанию'\n  ELSE r.meta->>'variant'\nEND AS metric,\n  ts.value\nFROM lr4_runs r\nCROSS JOIN base\nJOIN lr6_timeseries ts ON ts.testid = r.testid AND ts.metric = 'prom_cpu_pct'\nWHERE coalesce(r.meta->>'batch_id', '') = '$batch'\n  AND r.scenario = '$scenario'\nORDER BY 1, 2;"
+        }
+      ]
+    },
+    {
+      "id": 12,
+      "title": "Оперативная память Prometheus",
+      "type": "timeseries",
+      "datasource": {
+        "type": "postgres",
+        "uid": "resultsdb"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 35,
+        "w": 12,
+        "h": 7
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes",
+          "custom": {
+            "lineWidth": 2,
+            "fillOpacity": 0,
+            "showPoints": "never",
+            "spanNulls": true
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "format": "time_series",
+          "rawQuery": true,
+          "rawSql": "WITH base AS (\n  SELECT min(started_at) AS t0 FROM lr4_runs\n  WHERE coalesce(meta->>'batch_id', '') = '$batch'\n)\nSELECT\n  base.t0 + (ts.t_sec * interval '1 second') AS time,\n  CASE r.meta->>'variant'\n  WHEN 'tracing_off' THEN 'Обычный (без трассировки)'\n  WHEN 'tracing_on' THEN 'С трассировкой'\n  WHEN 'logging_extended' THEN 'С расширенным логированием'\n  WHEN 'logging_default' THEN 'Логирование по умолчанию'\n  ELSE r.meta->>'variant'\nEND AS metric,\n  ts.value\nFROM lr4_runs r\nCROSS JOIN base\nJOIN lr6_timeseries ts ON ts.testid = r.testid AND ts.metric = 'prom_ram_bytes'\nWHERE coalesce(r.meta->>'batch_id', '') = '$batch'\n  AND r.scenario = '$scenario'\nORDER BY 1, 2;"
+        }
+      ]
+    },
+    {
+      "id": 13,
+      "title": "Оперативная память Grafana",
+      "type": "timeseries",
+      "datasource": {
+        "type": "postgres",
+        "uid": "resultsdb"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 42,
+        "w": 12,
+        "h": 7
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes",
+          "custom": {
+            "lineWidth": 2,
+            "fillOpacity": 0,
+            "showPoints": "never",
+            "spanNulls": true
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "format": "time_series",
+          "rawQuery": true,
+          "rawSql": "WITH base AS (\n  SELECT min(started_at) AS t0 FROM lr4_runs\n  WHERE coalesce(meta->>'batch_id', '') = '$batch'\n)\nSELECT\n  base.t0 + (ts.t_sec * interval '1 second') AS time,\n  CASE r.meta->>'variant'\n  WHEN 'tracing_off' THEN 'Обычный (без трассировки)'\n  WHEN 'tracing_on' THEN 'С трассировкой'\n  WHEN 'logging_extended' THEN 'С расширенным логированием'\n  WHEN 'logging_default' THEN 'Логирование по умолчанию'\n  ELSE r.meta->>'variant'\nEND AS metric,\n  ts.value\nFROM lr4_runs r\nCROSS JOIN base\nJOIN lr6_timeseries ts ON ts.testid = r.testid AND ts.metric = 'grafana_ram_bytes'\nWHERE coalesce(r.meta->>'batch_id', '') = '$batch'\n  AND r.scenario = '$scenario'\nORDER BY 1, 2;"
+        }
+      ]
+    },
+    {
+      "id": 14,
+      "title": "Загрузка процессора cAdvisor",
+      "type": "timeseries",
+      "datasource": {
+        "type": "postgres",
+        "uid": "resultsdb"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 42,
+        "w": 12,
+        "h": 7
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "custom": {
+            "lineWidth": 2,
+            "fillOpacity": 0,
+            "showPoints": "never",
+            "spanNulls": true
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "format": "time_series",
+          "rawQuery": true,
+          "rawSql": "WITH base AS (\n  SELECT min(started_at) AS t0 FROM lr4_runs\n  WHERE coalesce(meta->>'batch_id', '') = '$batch'\n)\nSELECT\n  base.t0 + (ts.t_sec * interval '1 second') AS time,\n  CASE r.meta->>'variant'\n  WHEN 'tracing_off' THEN 'Обычный (без трассировки)'\n  WHEN 'tracing_on' THEN 'С трассировкой'\n  WHEN 'logging_extended' THEN 'С расширенным логированием'\n  WHEN 'logging_default' THEN 'Логирование по умолчанию'\n  ELSE r.meta->>'variant'\nEND AS metric,\n  ts.value\nFROM lr4_runs r\nCROSS JOIN base\nJOIN lr6_timeseries ts ON ts.testid = r.testid AND ts.metric = 'cadvisor_cpu_pct'\nWHERE coalesce(r.meta->>'batch_id', '') = '$batch'\n  AND r.scenario = '$scenario'\nORDER BY 1, 2;"
         }
       ]
     }

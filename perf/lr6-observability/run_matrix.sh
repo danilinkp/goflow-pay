@@ -94,5 +94,6 @@ with open(os.path.join(batch_dir, "batch.json"), "w", encoding="utf-8") as f:
     json.dump({"batch_id": "${BATCH_ID}", "mode": "${MODE}", "created_at": int(time.time()), "runs": runs}, f, indent=2)
 PY
 
+python3 "${SCRIPT_DIR}/load_timeseries.py" "${BATCH_DIR}"
 ln -sfn "${BATCH_ID}" "${REPO_ROOT}/perf/results/lr6/latest"
 echo "--> Отчёт ЛР6 в Grafana: http://localhost:3000/d/lr6-compare?var-batch=${BATCH_ID}"
