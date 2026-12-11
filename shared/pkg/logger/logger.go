@@ -1,14 +1,44 @@
 package logger
 
 import (
+	"bufio"
 	"io"
 	"log/slog"
 	"os"
 	"path/filepath"
+	"sync"
 	"time"
 
 	"shared/pkg/logger/slogpretty"
 )
+
+type debugRingWriter struct {
+	mu   sync.Mutex
+	buf  *bufio.Writer
+	ring [][]byte
+	pos  int
+}
+
+func newDebugRingWriter(w io.Writer, capEntries int) *debugRingWriter {
+	return &debugRingWriter{
+		buf:  bufio.NewWriterSize(w, 256*1024),
+		ring: make([][]byte, capEntries),
+	}
+}
+
+func (d *debugRingWriter) Write(p []byte) (int, error) {
+	cp := make([]byte, len(p))
+	copy(cp, p)
+	d.mu.Lock()
+	d.ring[d.pos] = cp
+	d.pos = (d.pos + 1) % len(d.ring)
+	n, err := d.buf.Write(p)
+	if d.buf.Buffered() >= 64*1024 {
+		_ = d.buf.Flush()
+	}
+	d.mu.Unlock()
+	return n, err
+}
 
 func New(env string, level string, output string, file string) *slog.Logger {
 	var logLevel slog.Level
@@ -54,6 +84,9 @@ func New(env string, level string, output string, file string) *slog.Logger {
 		writer = f
 	default:
 		writer = os.Stdout
+	}
+	if logLevel == slog.LevelDebug {
+		writer = newDebugRingWriter(writer, 16384)
 	}
 
 	switch env {

@@ -43,7 +43,12 @@ func Init(ctx context.Context, service string) (func(context.Context) error, err
 		return nil, err
 	}
 	provider := sdktrace.NewTracerProvider(
-		sdktrace.WithBatcher(exporter, sdktrace.WithMaxQueueSize(8192), sdktrace.WithMaxExportBatchSize(2048)),
+		sdktrace.WithBatcher(
+			exporter,
+			sdktrace.WithMaxQueueSize(32768),
+			sdktrace.WithMaxExportBatchSize(4096),
+			sdktrace.WithBatchTimeout(10*time.Second),
+		),
 		sdktrace.WithResource(res),
 	)
 	otel.SetTracerProvider(provider)
@@ -89,7 +94,12 @@ func UnaryServerInterceptor() grpc.UnaryServerInterceptor {
 		if md, ok := metadata.FromIncomingContext(ctx); ok {
 			ctx = otel.GetTextMapPropagator().Extract(ctx, incomingCarrier{md})
 		}
-		ctx, span := otel.Tracer("goflow/grpc").Start(ctx, info.FullMethod)
+		ctx, span := otel.Tracer("goflow/grpc").Start(ctx, info.FullMethod,
+			trace.WithAttributes(
+				attribute.String("rpc.system", "grpc"),
+				attribute.String("rpc.method", info.FullMethod),
+			),
+		)
 		defer span.End()
 		resp, err := handler(ctx, req)
 		if err != nil {
