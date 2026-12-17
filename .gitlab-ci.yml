@@ -35,11 +35,19 @@ static-analysis:
     - docker run --name static-runner goflow-test-runner:ci make static-analysis
   after_script:
     - docker cp static-runner:/app/reports/halstead-report.json reports/halstead-report.json || true
+    - docker cp static-runner:/app/reports/halstead-report.html reports/halstead-report.html || true
+    - docker cp static-runner:/app/reports/lint-report.html reports/lint-report.html || true
+    - docker cp static-runner:/app/reports/gl-code-quality-report.json reports/gl-code-quality-report.json || true
     - docker rm -f static-runner || true
   artifacts:
     when: always
     paths:
       - reports/halstead-report.json
+      - reports/halstead-report.html
+      - reports/lint-report.html
+      - reports/gl-code-quality-report.json
+    reports:
+      codequality: reports/gl-code-quality-report.json
     expire_in: 1 week
 
 # ==============================================================================

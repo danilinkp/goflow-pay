@@ -268,7 +268,7 @@ build-all:
 build-gateway:
 	go build -o ./bin/gateway ./services/gateway/cmd/gateway/main.go
 
-.PHONY: lint complexity-halstead static-analysis install-hooks
+.PHONY: lint complexity-halstead static-analysis static-analysis-open install-hooks
 lint:
 	./scripts/static_analysis.sh lint
 
@@ -277,6 +277,10 @@ complexity-halstead:
 
 static-analysis:
 	./scripts/static_analysis.sh all
+
+static-analysis-open:
+	@xdg-open $(REPORTS_DIR)/halstead-report.html 2>/dev/null || open $(REPORTS_DIR)/halstead-report.html 2>/dev/null || echo "Откройте в браузере: file://$(abspath $(REPORTS_DIR)/halstead-report.html)"
+	@xdg-open $(REPORTS_DIR)/lint-report.html 2>/dev/null || open $(REPORTS_DIR)/lint-report.html 2>/dev/null || echo "Откройте в браузере: file://$(abspath $(REPORTS_DIR)/lint-report.html)"
 
 install-hooks:
 	git config core.hooksPath .githooks

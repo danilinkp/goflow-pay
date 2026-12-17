@@ -5,6 +5,7 @@ import (
 	"go/token"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -85,4 +86,45 @@ func TestShouldIncludeFile(t *testing.T) {
 	}
 	_ = parser.AllErrors
 	_ = token.NewFileSet()
+}
+
+func TestWriteHTMLReport(t *testing.T) {
+	outPath := filepath.Join(t.TempDir(), "halstead.html")
+	rep := Report{
+		TotalFiles:     1,
+		TotalFunctions: 1,
+		MaxVolume:      123.45,
+		MaxDifficulty:  6.78,
+		AvgVolume:      123.45,
+		TotalBugs:      0.0411,
+		Functions: []FunctionMetrics{
+			{
+				File:          "pkg/demo.go",
+				Line:          12,
+				Function:      "Demo",
+				DistinctOps:   4,
+				DistinctOpnds: 5,
+				TotalOps:      10,
+				TotalOpnds:    12,
+				Vocabulary:    9,
+				Length:        22,
+				Volume:        123.45,
+				Difficulty:    6.78,
+				Effort:        836.99,
+				TimeSeconds:   46.5,
+				DeliveredBugs: 0.0411,
+			},
+		},
+	}
+	if err := writeHTMLReport(outPath, rep, thresholds{maxVolume: 3500, maxDifficulty: 30, maxBugs: 1.2}); err != nil {
+		t.Fatalf("writeHTMLReport: %v", err)
+	}
+	data, err := os.ReadFile(outPath)
+	if err != nil {
+		t.Fatalf("ReadFile: %v", err)
+	}
+	content := string(data)
+	if !strings.Contains(content, "Halstead Complexity Report") || !strings.Contains(content, "Demo") || !strings.Contains(content, "PASS") {
+		t.Fatalf("unexpected HTML output")
+	}
 }

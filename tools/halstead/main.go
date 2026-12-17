@@ -86,6 +86,7 @@ func run(args []string) int {
 	maxDiff := fsFlags.Float64("max-difficulty", 30, "maximum allowed Halstead difficulty per function (0 disables)")
 	maxBugs := fsFlags.Float64("max-bugs", 1.2, "maximum allowed Halstead delivered bugs per function (0 disables)")
 	jsonOut := fsFlags.String("json", "", "path to write JSON report")
+	htmlOut := fsFlags.String("html", "", "path to write standalone HTML report")
 	topN := fsFlags.Int("top", 15, "number of top complex functions to print")
 	if err := fsFlags.Parse(args); err != nil {
 		return 2
@@ -113,6 +114,12 @@ func run(args []string) int {
 	if *jsonOut != "" {
 		if err := writeJSONReport(*jsonOut, rep); err != nil {
 			fmt.Fprintf(os.Stderr, "halstead: write json: %v\n", err)
+			return 1
+		}
+	}
+	if *htmlOut != "" {
+		if err := writeHTMLReport(*htmlOut, rep, th); err != nil {
+			fmt.Fprintf(os.Stderr, "halstead: write html: %v\n", err)
 			return 1
 		}
 	}
