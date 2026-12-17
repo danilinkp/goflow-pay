@@ -24,7 +24,7 @@ func MigrateAccounts(ctx context.Context, postgresDSN, mongoDSN, mongoDBName str
 	if err != nil {
 		return fmt.Errorf("mongo connect: %w", err)
 	}
-	defer mongoClient.Disconnect(ctx)
+	defer func() { _ = mongoClient.Disconnect(ctx) }()
 
 	db := mongoClient.Database(mongoDBName)
 
@@ -54,7 +54,7 @@ func migrateAccountsTable(ctx context.Context, pg *pgxpool.Pool, db *mongo.Datab
 	if err != nil {
 		return fmt.Errorf("begin tx: %w", err)
 	}
-	defer tx.Rollback(ctx)
+	defer func() { _ = tx.Rollback(ctx) }()
 
 	_, err = tx.Exec(ctx, "DECLARE cur CURSOR FOR SELECT account_id, company_id, balance, currency, status, created_at, updated_at FROM accounts")
 	if err != nil {
@@ -119,7 +119,7 @@ func migrateBankAccountsTable(ctx context.Context, pg *pgxpool.Pool, db *mongo.D
 	if err != nil {
 		return fmt.Errorf("begin tx: %w", err)
 	}
-	defer tx.Rollback(ctx)
+	defer func() { _ = tx.Rollback(ctx) }()
 
 	_, err = tx.Exec(ctx, "DECLARE cur CURSOR FOR SELECT bank_account_id, company_id, name, bic, settlement_account, currency, created_at, updated_at FROM bank_accounts")
 	if err != nil {
@@ -186,7 +186,7 @@ func migrateAccountOperationsTable(ctx context.Context, pg *pgxpool.Pool, db *mo
 	if err != nil {
 		return fmt.Errorf("begin tx: %w", err)
 	}
-	defer tx.Rollback(ctx)
+	defer func() { _ = tx.Rollback(ctx) }()
 
 	_, err = tx.Exec(ctx, `DECLARE cur CURSOR FOR
 		SELECT operation_id, account_id, counterparty_id, transaction_id,
@@ -261,7 +261,7 @@ func migrateBankOperationsTable(ctx context.Context, pg *pgxpool.Pool, db *mongo
 	if err != nil {
 		return fmt.Errorf("begin tx: %w", err)
 	}
-	defer tx.Rollback(ctx)
+	defer func() { _ = tx.Rollback(ctx) }()
 
 	_, err = tx.Exec(ctx, `DECLARE cur CURSOR FOR
 		SELECT bank_operation_id, account_id, bank_account_id, initiator_id,
@@ -344,7 +344,7 @@ func migrateStatementsTable(ctx context.Context, pg *pgxpool.Pool, db *mongo.Dat
 	if err != nil {
 		return fmt.Errorf("begin tx: %w", err)
 	}
-	defer tx.Rollback(ctx)
+	defer func() { _ = tx.Rollback(ctx) }()
 
 	_, err = tx.Exec(ctx, `DECLARE cur CURSOR FOR
 		SELECT statement_id, account_id, company_id, initiator_id,

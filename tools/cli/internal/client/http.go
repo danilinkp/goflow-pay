@@ -45,23 +45,34 @@ func (c *Client) Delete(ctx context.Context, path string, result any) error {
 	return c.doWithHeaders(ctx, http.MethodDelete, path, nil, nil, result)
 }
 
-func (c *Client) do(ctx context.Context, method, path string, body any, result any) error {
-	return c.doWithHeaders(ctx, method, path, nil, body, result)
+func (c *Client) doWithHeaders(ctx context.Context, method, path string, headers map[string]string, body any, result any) error {
+	req, err := c.buildRequest(ctx, method, path, headers, body)
+	if err != nil {
+		return err
+	}
+
+	resp, err := c.httpClient.Do(req)
+	if err != nil {
+		return fmt.Errorf("request failed: %w", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+
+	return parseResponse(resp, result)
 }
 
-func (c *Client) doWithHeaders(ctx context.Context, method, path string, headers map[string]string, body any, result any) error {
+func (c *Client) buildRequest(ctx context.Context, method, path string, headers map[string]string, body any) (*http.Request, error) {
 	var bodyReader io.Reader
 	if body != nil {
 		data, err := json.Marshal(body)
 		if err != nil {
-			return fmt.Errorf("failed to marshal request: %w", err)
+			return nil, fmt.Errorf("failed to marshal request: %w", err)
 		}
 		bodyReader = bytes.NewReader(data)
 	}
 
 	req, err := http.NewRequestWithContext(ctx, method, c.baseURL+path, bodyReader)
 	if err != nil {
-		return fmt.Errorf("failed to create request: %w", err)
+		return nil, fmt.Errorf("failed to create request: %w", err)
 	}
 
 	req.Header.Set("Content-Type", "application/json")
@@ -71,13 +82,10 @@ func (c *Client) doWithHeaders(ctx context.Context, method, path string, headers
 	for k, v := range headers {
 		req.Header.Set(k, v)
 	}
+	return req, nil
+}
 
-	resp, err := c.httpClient.Do(req)
-	if err != nil {
-		return fmt.Errorf("request failed: %w", err)
-	}
-	defer resp.Body.Close()
-
+func parseResponse(resp *http.Response, result any) error {
 	respBody, err := io.ReadAll(resp.Body)
 	if err != nil {
 		return fmt.Errorf("failed to read response: %w", err)
@@ -98,6 +106,5 @@ func (c *Client) doWithHeaders(ctx context.Context, method, path string, headers
 			return fmt.Errorf("failed to parse response: %w", err)
 		}
 	}
-
 	return nil
 }

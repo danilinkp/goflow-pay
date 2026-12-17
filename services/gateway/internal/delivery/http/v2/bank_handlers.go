@@ -133,10 +133,18 @@ func (s *Server) CreateBankOperation(c *gin.Context, params CreateBankOperationP
 		return
 	}
 
-	idempotencyKey := params.IdempotencyKey.String()
+	bo, ok := s.executeBankOperation(c, req, userID, userCompanyID, params.IdempotencyKey.String())
+	if !ok {
+		return
+	}
 
-	var bo *accountsv1.BankOperation
-	if req.OperationType == DEPOSIT {
+	c.Header("Location", fmt.Sprintf("/api/v2/bank-operations/%s", bo.GetBankOperationId()))
+	c.JSON(http.StatusCreated, mapBankOperationResponse(bo, req.OperationType))
+}
+
+func (s *Server) executeBankOperation(c *gin.Context, req CreateBankOperationRequest, userID, userCompanyID uuid.UUID, idempotencyKey string) (*accountsv1.BankOperation, bool) {
+	switch req.OperationType {
+	case DEPOSIT:
 		resp, err := s.accountClient.MakeBankDeposit(c.Request.Context(), &accountsv1.MakeBankDepositRequest{
 			AccountId:      req.AccountId.String(),
 			BankAccountId:  req.BankAccountId.String(),
@@ -147,10 +155,10 @@ func (s *Server) CreateBankOperation(c *gin.Context, params CreateBankOperationP
 		})
 		if err != nil {
 			handleGRPCError(c, err)
-			return
+			return nil, false
 		}
-		bo = resp.BankOperation
-	} else if req.OperationType == WITHDRAWAL {
+		return resp.BankOperation, true
+	case WITHDRAWAL:
 		resp, err := s.accountClient.MakeBankWithdrawal(c.Request.Context(), &accountsv1.MakeBankWithdrawalRequest{
 			AccountId:      req.AccountId.String(),
 			BankAccountId:  req.BankAccountId.String(),
@@ -161,14 +169,16 @@ func (s *Server) CreateBankOperation(c *gin.Context, params CreateBankOperationP
 		})
 		if err != nil {
 			handleGRPCError(c, err)
-			return
+			return nil, false
 		}
-		bo = resp.BankOperation
-	} else {
+		return resp.BankOperation, true
+	default:
 		sendError(c, http.StatusBadRequest, "INVALID_REQUEST", "unsupported operation type")
-		return
+		return nil, false
 	}
+}
 
+func mapBankOperationResponse(bo *accountsv1.BankOperation, opType BankOperationTypeEnum) BankOperationResponse {
 	opID, _ := uuid.Parse(bo.GetBankOperationId())
 	accID, _ := uuid.Parse(bo.GetAccountId())
 	baID, _ := uuid.Parse(bo.GetBankAccountId())
@@ -179,19 +189,8 @@ func (s *Server) CreateBankOperation(c *gin.Context, params CreateBankOperationP
 		createdAt = bo.CreatedAt.AsTime()
 	}
 
-	var statusEnum OperationStatusEnum
-	switch bo.OperationStatus {
-	case accountsv1.OperationStatus_OPERATION_STATUS_SUCCESS:
-		statusEnum = OperationStatusEnumCOMPLETED
-	case accountsv1.OperationStatus_OPERATION_STATUS_FAILED:
-		statusEnum = OperationStatusEnumFAILED
-	default:
-		statusEnum = OperationStatusEnumPENDING
-	}
-
 	extID := bo.ExternalId
-	c.Header("Location", fmt.Sprintf("/api/v2/bank-operations/%s", bo.GetBankOperationId()))
-	c.JSON(http.StatusCreated, BankOperationResponse{
+	return BankOperationResponse{
 		BankOperationId: opID,
 		AccountId:       accID,
 		BankAccountId:   baID,
@@ -199,10 +198,21 @@ func (s *Server) CreateBankOperation(c *gin.Context, params CreateBankOperationP
 		Amount:          bo.Amount,
 		IdempotencyKey:  bo.IdempotencyKey,
 		ExternalId:      &extID,
-		OperationType:   req.OperationType,
-		OperationStatus: statusEnum,
+		OperationType:   opType,
+		OperationStatus: mapBankOpStatus(bo.OperationStatus),
 		CreatedAt:       createdAt,
-	})
+	}
+}
+
+func mapBankOpStatus(status accountsv1.OperationStatus) OperationStatusEnum {
+	switch status {
+	case accountsv1.OperationStatus_OPERATION_STATUS_SUCCESS:
+		return OperationStatusEnumCOMPLETED
+	case accountsv1.OperationStatus_OPERATION_STATUS_FAILED:
+		return OperationStatusEnumFAILED
+	default:
+		return OperationStatusEnumPENDING
+	}
 }
 
 func (s *Server) ListBankOperations(c *gin.Context, params ListBankOperationsParams) {

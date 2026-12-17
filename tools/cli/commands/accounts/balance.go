@@ -8,10 +8,6 @@ import (
 	"github.com/spf13/cobra"
 )
 
-type balanceResponse struct {
-	Balance int64 `json:"balance"`
-}
-
 func NewGetBalanceCmd(httpClient *client.Client) *cobra.Command {
 	var accountIDFlag string
 

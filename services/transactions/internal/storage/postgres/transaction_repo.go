@@ -144,12 +144,30 @@ func (r *TransactionRepo) List(ctx context.Context, accountIds []uuid.UUID, stat
 	op := "TransactionRepo.List"
 	conn := r.getter.DefaultTrOrDB(ctx, r.pool)
 
-	query := "SELECT transaction_id, from_account_id, to_account_id, initiator_id, amount, currency, status, idempotency_key, created_at, updated_at FROM transactions"
-	countQuery := "SELECT COUNT(*) FROM transactions"
+	whereClause, args := buildTxWhereClause(accountIds, status, currency)
+	countQuery := "SELECT COUNT(*) FROM transactions" + whereClause
+	var total int
+	if err := conn.QueryRow(ctx, countQuery, args...).Scan(&total); err != nil {
+		return nil, 0, fmt.Errorf("%s: %w", op, err)
+	}
 
+	query, args := buildTxListQuery(whereClause, args, limit, offset)
+	rows, err := conn.Query(ctx, query, args...)
+	if err != nil {
+		return nil, 0, fmt.Errorf("%s: %w", op, err)
+	}
+	defer rows.Close()
+
+	res, err := scanTransactionRows(rows)
+	if err != nil {
+		return nil, 0, fmt.Errorf("%s: %w", op, err)
+	}
+	return res, total, nil
+}
+
+func buildTxWhereClause(accountIds []uuid.UUID, status, currency string) (string, []any) {
 	var conditions []string
 	var args []any
-
 	if len(accountIds) > 0 {
 		args = append(args, accountIds)
 		conditions = append(conditions, fmt.Sprintf("(from_account_id = ANY($%d) OR to_account_id = ANY($%d))", len(args), len(args)))
@@ -162,19 +180,14 @@ func (r *TransactionRepo) List(ctx context.Context, accountIds []uuid.UUID, stat
 		args = append(args, currency)
 		conditions = append(conditions, fmt.Sprintf("currency = $%d", len(args)))
 	}
-
-	whereClause := ""
-	if len(conditions) > 0 {
-		whereClause = " WHERE " + strings.Join(conditions, " AND ")
+	if len(conditions) == 0 {
+		return "", args
 	}
+	return " WHERE " + strings.Join(conditions, " AND "), args
+}
 
-	countQuery += whereClause
-	var total int
-	if err := conn.QueryRow(ctx, countQuery, args...).Scan(&total); err != nil {
-		return nil, 0, fmt.Errorf("%s: %w", op, err)
-	}
-
-	query += whereClause + " ORDER BY created_at DESC"
+func buildTxListQuery(whereClause string, args []any, limit, offset int) (string, []any) {
+	query := "SELECT transaction_id, from_account_id, to_account_id, initiator_id, amount, currency, status, idempotency_key, created_at, updated_at FROM transactions" + whereClause + " ORDER BY created_at DESC"
 	if limit > 0 {
 		args = append(args, limit)
 		query += fmt.Sprintf(" LIMIT $%d", len(args))
@@ -183,13 +196,14 @@ func (r *TransactionRepo) List(ctx context.Context, accountIds []uuid.UUID, stat
 		args = append(args, offset)
 		query += fmt.Sprintf(" OFFSET $%d", len(args))
 	}
+	return query, args
+}
 
-	rows, err := conn.Query(ctx, query, args...)
-	if err != nil {
-		return nil, 0, fmt.Errorf("%s: %w", op, err)
-	}
-	defer rows.Close()
-
+func scanTransactionRows(rows interface {
+	Next() bool
+	Scan(dest ...any) error
+	Err() error
+}) ([]*entities.Transaction, error) {
 	var res []*entities.Transaction
 	for rows.Next() {
 		var m models.TransactionModel
@@ -205,12 +219,9 @@ func (r *TransactionRepo) List(ctx context.Context, accountIds []uuid.UUID, stat
 			&m.CreatedAt,
 			&m.UpdatedAt,
 		); err != nil {
-			return nil, 0, fmt.Errorf("%s: %w", op, err)
+			return nil, err
 		}
 		res = append(res, m.ToDomain())
 	}
-	if err := rows.Err(); err != nil {
-		return nil, 0, fmt.Errorf("%s: %w", op, err)
-	}
-	return res, total, nil
+	return res, rows.Err()
 }

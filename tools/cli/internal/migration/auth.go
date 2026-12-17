@@ -23,7 +23,7 @@ func MigrateAuth(ctx context.Context, postgresDSN, mongoDSN, mongoDBName string,
 	if err != nil {
 		return fmt.Errorf("mongo connect: %w", err)
 	}
-	defer mongoClient.Disconnect(ctx)
+	defer func() { _ = mongoClient.Disconnect(ctx) }()
 
 	db := mongoClient.Database(mongoDBName)
 
@@ -44,7 +44,7 @@ func migrateCompaniesTable(ctx context.Context, pg *pgxpool.Pool, db *mongo.Data
 	if err != nil {
 		return fmt.Errorf("begin tx: %w", err)
 	}
-	defer tx.Rollback(ctx)
+	defer func() { _ = tx.Rollback(ctx) }()
 
 	_, err = tx.Exec(ctx, "DECLARE cur CURSOR FOR SELECT company_id, name, invite_code, created_at, updated_at FROM companies")
 	if err != nil {
@@ -105,7 +105,7 @@ func migrateUsersTable(ctx context.Context, pg *pgxpool.Pool, db *mongo.Database
 	if err != nil {
 		return fmt.Errorf("begin tx: %w", err)
 	}
-	defer tx.Rollback(ctx)
+	defer func() { _ = tx.Rollback(ctx) }()
 
 	_, err = tx.Exec(ctx, "DECLARE cur CURSOR FOR SELECT user_id, company_id, login, email, password_hash, role, created_at, updated_at FROM users")
 	if err != nil {

@@ -40,32 +40,11 @@ type Transaction struct {
 }
 
 func NewTransaction(initiatorId, fromAccountId, toAccountId uuid.UUID, amount int64, currency Currency, status TransactionStatus, idempotencyKey string, createdAt ...time.Time) (*Transaction, error) {
-	if initiatorId == uuid.Nil {
-		return nil, fmt.Errorf("transaction initiatorId is required")
-	}
-	if fromAccountId == uuid.Nil || toAccountId == uuid.Nil {
-		return nil, fmt.Errorf("%s: accountId is required", "create transaction")
-	}
-	if fromAccountId == toAccountId {
-		return nil, fmt.Errorf("%s: sender and receiver accounts must be different", "create transaction")
-	}
-	if amount <= 0 {
-		return nil, fmt.Errorf("%s: amount must be positive", "create transaction")
-	}
-	if !currency.IsValid() {
-		return nil, fmt.Errorf("%s: currency cannot be blank", "create transaction")
-	}
-	if !status.IsValid() {
-		return nil, fmt.Errorf("%s: invalid status: %v", "create transaction", status)
-	}
-	if idempotencyKey == "" {
-		return nil, fmt.Errorf("%s: idempotency key is required", "create transaction")
+	if err := validateTransactionInput(initiatorId, fromAccountId, toAccountId, amount, currency, status, idempotencyKey); err != nil {
+		return nil, err
 	}
 
-	now := time.Now().UTC()
-	if len(createdAt) > 0 && !createdAt[0].IsZero() {
-		now = createdAt[0].UTC()
-	}
+	now := resolveCreatedAt(createdAt)
 	return &Transaction{
 		transactionId:  uuid.New(),
 		initiatorId:    initiatorId,
@@ -78,6 +57,38 @@ func NewTransaction(initiatorId, fromAccountId, toAccountId uuid.UUID, amount in
 		createdAt:      now,
 		updatedAt:      now,
 	}, nil
+}
+
+func validateTransactionInput(initiatorId, fromAccountId, toAccountId uuid.UUID, amount int64, currency Currency, status TransactionStatus, idempotencyKey string) error {
+	if initiatorId == uuid.Nil {
+		return fmt.Errorf("transaction initiatorId is required")
+	}
+	if fromAccountId == uuid.Nil || toAccountId == uuid.Nil {
+		return fmt.Errorf("%s: accountId is required", "create transaction")
+	}
+	if fromAccountId == toAccountId {
+		return fmt.Errorf("%s: sender and receiver accounts must be different", "create transaction")
+	}
+	if amount <= 0 {
+		return fmt.Errorf("%s: amount must be positive", "create transaction")
+	}
+	if !currency.IsValid() {
+		return fmt.Errorf("%s: currency cannot be blank", "create transaction")
+	}
+	if !status.IsValid() {
+		return fmt.Errorf("%s: invalid status: %v", "create transaction", status)
+	}
+	if idempotencyKey == "" {
+		return fmt.Errorf("%s: idempotency key is required", "create transaction")
+	}
+	return nil
+}
+
+func resolveCreatedAt(createdAt []time.Time) time.Time {
+	if len(createdAt) > 0 && !createdAt[0].IsZero() {
+		return createdAt[0].UTC()
+	}
+	return time.Now().UTC()
 }
 
 func ReconstructTransaction(transactionId, initiatorId, fromAccountId, toAccountId uuid.UUID, amount int64, currency Currency, status TransactionStatus, idempotencyKey string, createdAt, updatedAt time.Time) *Transaction {

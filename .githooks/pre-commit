@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+ROOT="$(git rev-parse --show-toplevel)"
+cd "$ROOT"
+
+echo "[pre-commit] Запуск проверок статического анализа (gofmt, golangci-lint, cyclop <= 10, Halstead)..."
+if ! "$ROOT/scripts/static_analysis.sh" all; then
+  echo ""
+  echo "[pre-commit] ОШИБКА: Статический анализ не пройден. Коммит отклонён."
+  echo "[pre-commit] Исправьте замечания или используйте 'git commit --no-verify' для принудительного обхода."
+  exit 1
+fi
+
+echo "[pre-commit] Все проверки статического анализа пройдены успешно."

@@ -168,22 +168,23 @@ func (bo *BankOperation) ToOutboxEvent() (*outbox.Event, error) {
 		return nil, fmt.Errorf("marshal account operation: %w", err)
 	}
 
-	var eventType outbox.EventType
-	switch {
-	case bo.operationType == Deposit && bo.operationStatus == SuccessStatus:
-		eventType = outbox.EventBankDepositCompleted
-	case bo.operationType == Deposit && bo.operationStatus == FailedStatus:
-		eventType = outbox.EventBankDepositFailed
-	case bo.operationType == Withdrawal && bo.operationStatus == SuccessStatus:
-		eventType = outbox.EventBankWithdrawalCompleted
-	case bo.operationType == Withdrawal && bo.operationStatus == FailedStatus:
-		eventType = outbox.EventBankWithdrawalFailed
-	}
-
 	return outbox.WithType(&outbox.Event{
 		AggregateID:   bo.accountId,
 		AggregateType: "bank_operation",
 		Payload:       payload,
 		CreatedAt:     time.Now().UTC(),
-	}, eventType), nil
+	}, bo.outboxEventType()), nil
+}
+
+func (bo *BankOperation) outboxEventType() outbox.EventType {
+	if bo.operationType == Deposit {
+		if bo.operationStatus == SuccessStatus {
+			return outbox.EventBankDepositCompleted
+		}
+		return outbox.EventBankDepositFailed
+	}
+	if bo.operationStatus == SuccessStatus {
+		return outbox.EventBankWithdrawalCompleted
+	}
+	return outbox.EventBankWithdrawalFailed
 }

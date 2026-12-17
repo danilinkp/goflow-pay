@@ -67,7 +67,7 @@ func (c *httpClient) do(method, path string, body interface{}, target interface{
 	if err != nil {
 		return 0, fmt.Errorf("execute request: %w", err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 
 	if tid := strings.TrimSpace(resp.Header.Get("X-Trace-ID")); tid != "" {
 		c.traceIDs = append(c.traceIDs, tid)
@@ -203,7 +203,7 @@ func TestE2E_CompanyTransferAndStatementFlow(t *testing.T) {
 			resp, err := http.Get(baseURL + "/swagger")
 			require.NoError(t, err, "Gateway должен быть доступен")
 			require.Equal(t, http.StatusOK, resp.StatusCode, "Gateway Swagger должен возвращать HTTP 200")
-			resp.Body.Close()
+			_ = resp.Body.Close()
 		})
 
 		// Act 1: Регистрация компании А

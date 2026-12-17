@@ -268,6 +268,21 @@ build-all:
 build-gateway:
 	go build -o ./bin/gateway ./services/gateway/cmd/gateway/main.go
 
+.PHONY: lint complexity-halstead static-analysis install-hooks
+lint:
+	./scripts/static_analysis.sh lint
+
+complexity-halstead:
+	./scripts/static_analysis.sh halstead
+
+static-analysis:
+	./scripts/static_analysis.sh all
+
+install-hooks:
+	git config core.hooksPath .githooks
+	chmod +x .githooks/pre-commit scripts/static_analysis.sh
+	@echo "Git hooks installed (core.hooksPath=.githooks)"
+
 .PHONY: run-gateway
 run-gateway:
 	cd services/gateway && go run ./cmd/gateway/main.go

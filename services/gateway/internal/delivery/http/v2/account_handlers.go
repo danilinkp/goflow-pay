@@ -23,8 +23,18 @@ func (s *Server) ListAccounts(c *gin.Context, params ListAccountsParams) {
 		return
 	}
 
-	filtered := make([]AccountResponse, 0, len(resp.Accounts))
-	for _, a := range resp.Accounts {
+	filtered := filterAccounts(resp.Accounts, params)
+	items, total := paginateAccounts(filtered, params)
+
+	c.JSON(http.StatusOK, AccountListResponse{
+		Items: items,
+		Total: total,
+	})
+}
+
+func filterAccounts(accounts []*accountsv1.Account, params ListAccountsParams) []AccountResponse {
+	filtered := make([]AccountResponse, 0, len(accounts))
+	for _, a := range accounts {
 		accResp := mapAccountToResponse(a)
 		if params.Currency != nil && accResp.Currency != *params.Currency {
 			continue
@@ -34,7 +44,10 @@ func (s *Server) ListAccounts(c *gin.Context, params ListAccountsParams) {
 		}
 		filtered = append(filtered, accResp)
 	}
+	return filtered
+}
 
+func paginateAccounts(filtered []AccountResponse, params ListAccountsParams) ([]AccountResponse, int) {
 	total := len(filtered)
 	offset := 0
 	if params.Offset != nil {
@@ -51,11 +64,7 @@ func (s *Server) ListAccounts(c *gin.Context, params ListAccountsParams) {
 	if end > total {
 		end = total
 	}
-
-	c.JSON(http.StatusOK, AccountListResponse{
-		Items: filtered[offset:end],
-		Total: total,
-	})
+	return filtered[offset:end], total
 }
 
 func (s *Server) CreateAccount(c *gin.Context) {

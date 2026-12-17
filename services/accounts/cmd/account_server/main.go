@@ -33,6 +33,17 @@ import (
 	"github.com/avito-tech/go-transaction-manager/trm/v2/manager"
 )
 
+type accountDeps struct {
+	accountRepo          services.AccountRepository
+	bankAccountRepo      services.BankAccountRepository
+	accountOperationRepo services.AccountOperationRepository
+	bankOperationRepo    services.BankOperationRepository
+	statementRepo        services.StatementRepository
+	outboxRepo           outbox.OutboxRepository
+	trmAdapter           trm.Transactioner
+	cleanup              func()
+}
+
 func main() {
 	cfg := config.MustLoad()
 	shutdownTrace, err := tracing.Init(context.Background(), "accounts")
@@ -42,112 +53,26 @@ func main() {
 	defer func() { _ = shutdownTrace(context.Background()) }()
 
 	start := time.Now()
-
 	log := logger.New(cfg.Env, cfg.Log.Level, cfg.Log.Output, cfg.Log.File)
-	log.Info("starting account service",
-		slog.String("env", cfg.Env),
-	)
-
-	log.Info("starting account service", "env", cfg.Env, "read_only", cfg.ReadOnly)
+	log.Info("starting account service", slog.String("env", cfg.Env), slog.Bool("read_only", cfg.ReadOnly))
 
 	ctx, stopApp := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
 	defer stopApp()
 
-	var (
-		accountRepo          services.AccountRepository
-		bankAccountRepo      services.BankAccountRepository
-		accountOperationRepo services.AccountOperationRepository
-		bankOperationRepo    services.BankOperationRepository
-		statementRepo        services.StatementRepository
-		outboxRepo           outbox.OutboxRepository
-		trmAdapter           trm.Transactioner
+	deps := initAccountDeps(ctx, cfg, log, start)
+	defer deps.cleanup()
+
+	bankGateway := bank.NewMockBankGateway(cfg.BankGateway.FailureRate)
+	accountsService := services.NewAccountService(
+		deps.accountRepo, deps.accountOperationRepo, deps.bankAccountRepo,
+		deps.bankOperationRepo, deps.statementRepo, bankGateway, deps.outboxRepo, deps.trmAdapter, log,
 	)
 
-	switch cfg.Storage.Type {
-	case "mongodb":
-		mongoClient, err := mongoDB.NewClient(ctx, cfg.Storage.Mongo.URI, cfg.Storage.Mongo.ConnectTimeout)
-		if err != nil {
-			log.Error("failed to connect to mongodb", sl.Err(err))
-			os.Exit(1)
-		}
-		defer func() { _ = mongoClient.Disconnect(ctx) }()
-
-		db := mongoClient.Database(cfg.Storage.Mongo.Name)
-		repos := mongoRepo.NewRepositories(db)
-		err = repos.EnsureIndexes(ctx)
-		if err != nil {
-			log.Error("failed to init mongodb repositories", sl.Err(err))
-			os.Exit(1)
-		}
-		outboxRepo = outboxMongoRepository.NewOutboxRepo(db)
-		if err = outboxRepo.EnsureIndexes(ctx); err != nil {
-			log.Error("failed to init mongodb outbox", sl.Err(err))
-			os.Exit(1)
-		}
-		accountRepo = repos.Account
-		bankAccountRepo = repos.BankAccount
-		accountOperationRepo = repos.AccountOperation
-		bankOperationRepo = repos.BankOperation
-		statementRepo = repos.Statement
-
-		trmAdapter = trmmongo.NewMongoAdapter(mongoClient)
-	default:
-		pool, err := postgresPool.NewPool(ctx, cfg.Storage.Postgres.DSN(), cfg.Storage.Postgres.ConnectTimeout, cfg.Storage.Postgres.MaxRetriesTime)
-		if err != nil {
-			log.Error("failed to connect to db", sl.ErrWithStack(err), sl.Duration(time.Since(start)))
-			os.Exit(1)
-		}
-		defer pool.Close()
-		if cfg.ReadOnly {
-			log.Info("read-only mode: migrations skipped")
-		} else {
-			err = migrations.RunMigrations(pool)
-			if err != nil {
-				log.Error("failed to run migrations", sl.ErrWithStack(err), sl.Duration(time.Since(start)))
-				os.Exit(1)
-			}
-			log.Info("migrations applied")
-		}
-
-		getter := trmpgx.DefaultCtxGetter
-		accountRepo = postgres.NewAccountRepo(pool, getter)
-		bankAccountRepo = postgres.NewBankAccountRepo(pool, getter)
-		accountOperationRepo = postgres.NewAccountOperationRepo(pool, getter)
-		bankOperationRepo = postgres.NewBankOperationRepo(pool, getter)
-		statementRepo = postgres.NewStatementRepo(pool, getter)
-		outboxRepo = outboxPgRepository.NewOutboxRepo(pool, getter)
-
-		trManager := manager.Must(trmpgx.NewDefaultFactory(pool))
-		trmAdapter = trm.NewAvitoAdapter(trManager)
-	}
-	bankGateway := bank.NewMockBankGateway(cfg.BankGateway.FailureRate)
-
-	accountsService := services.NewAccountService(accountRepo, accountOperationRepo, bankAccountRepo,
-		bankOperationRepo, statementRepo, bankGateway, outboxRepo, trmAdapter, log)
-
 	var wg sync.WaitGroup
-
-	if cfg.ReadOnly {
-		log.Info("read-only mode: outbox worker disabled")
-	} else {
-		pub := kafka.NewPublisher(cfg.Kafka.Brokers())
-		defer func() {
-			if closeErr := pub.Close(); closeErr != nil {
-				log.Error("failed to close kafka publisher", sl.ErrWithStack(closeErr), sl.Duration(time.Since(start)))
-			}
-		}()
-
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			worker := outbox.NewWorker(log, outboxRepo, pub, cfg.Outbox.Interval, cfg.Outbox.BatchSize)
-			worker.Run(ctx)
-			log.Info("outbox worker stopped")
-		}()
-	}
+	closePub := startOutboxWorker(ctx, cfg, deps.outboxRepo, log, start, &wg)
+	defer closePub()
 
 	metrics.Serve(log, cfg.MetricsAddr)
-
 	gRPCServer := grpcapp.NewAccountsApp(log, accountsService, cfg.GRPCServer.Port)
 
 	errChan := make(chan error, 1)
@@ -170,4 +95,89 @@ func main() {
 	gRPCServer.Stop()
 	wg.Wait()
 	log.Info("gracefully stopped")
+}
+
+func initAccountDeps(ctx context.Context, cfg *config.Config, log *slog.Logger, start time.Time) accountDeps {
+	if cfg.Storage.Type == "mongodb" {
+		return initMongoDeps(ctx, cfg, log)
+	}
+	return initPostgresDeps(ctx, cfg, log, start)
+}
+
+func initMongoDeps(ctx context.Context, cfg *config.Config, log *slog.Logger) accountDeps {
+	mongoClient, err := mongoDB.NewClient(ctx, cfg.Storage.Mongo.URI, cfg.Storage.Mongo.ConnectTimeout)
+	if err != nil {
+		log.Error("failed to connect to mongodb", sl.Err(err))
+		os.Exit(1)
+	}
+	db := mongoClient.Database(cfg.Storage.Mongo.Name)
+	repos := mongoRepo.NewRepositories(db)
+	if err = repos.EnsureIndexes(ctx); err != nil {
+		log.Error("failed to init mongodb repositories", sl.Err(err))
+		os.Exit(1)
+	}
+	outboxRepo := outboxMongoRepository.NewOutboxRepo(db)
+	if err = outboxRepo.EnsureIndexes(ctx); err != nil {
+		log.Error("failed to init mongodb outbox", sl.Err(err))
+		os.Exit(1)
+	}
+	return accountDeps{
+		accountRepo:          repos.Account,
+		bankAccountRepo:      repos.BankAccount,
+		accountOperationRepo: repos.AccountOperation,
+		bankOperationRepo:    repos.BankOperation,
+		statementRepo:        repos.Statement,
+		outboxRepo:           outboxRepo,
+		trmAdapter:           trmmongo.NewMongoAdapter(mongoClient),
+		cleanup:              func() { _ = mongoClient.Disconnect(ctx) },
+	}
+}
+
+func initPostgresDeps(ctx context.Context, cfg *config.Config, log *slog.Logger, start time.Time) accountDeps {
+	pool, err := postgresPool.NewPool(ctx, cfg.Storage.Postgres.DSN(), cfg.Storage.Postgres.ConnectTimeout, cfg.Storage.Postgres.MaxRetriesTime)
+	if err != nil {
+		log.Error("failed to connect to db", sl.ErrWithStack(err), sl.Duration(time.Since(start)))
+		os.Exit(1)
+	}
+	if cfg.ReadOnly {
+		log.Info("read-only mode: migrations skipped")
+	} else {
+		if err = migrations.RunMigrations(pool); err != nil {
+			log.Error("failed to run migrations", sl.ErrWithStack(err), sl.Duration(time.Since(start)))
+			os.Exit(1)
+		}
+		log.Info("migrations applied")
+	}
+	getter := trmpgx.DefaultCtxGetter
+	trManager := manager.Must(trmpgx.NewDefaultFactory(pool))
+	return accountDeps{
+		accountRepo:          postgres.NewAccountRepo(pool, getter),
+		bankAccountRepo:      postgres.NewBankAccountRepo(pool, getter),
+		accountOperationRepo: postgres.NewAccountOperationRepo(pool, getter),
+		bankOperationRepo:    postgres.NewBankOperationRepo(pool, getter),
+		statementRepo:        postgres.NewStatementRepo(pool, getter),
+		outboxRepo:           outboxPgRepository.NewOutboxRepo(pool, getter),
+		trmAdapter:           trm.NewAvitoAdapter(trManager),
+		cleanup:              pool.Close,
+	}
+}
+
+func startOutboxWorker(ctx context.Context, cfg *config.Config, outboxRepo outbox.OutboxRepository, log *slog.Logger, start time.Time, wg *sync.WaitGroup) func() {
+	if cfg.ReadOnly {
+		log.Info("read-only mode: outbox worker disabled")
+		return func() {}
+	}
+	pub := kafka.NewPublisher(cfg.Kafka.Brokers())
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		worker := outbox.NewWorker(log, outboxRepo, pub, cfg.Outbox.Interval, cfg.Outbox.BatchSize)
+		worker.Run(ctx)
+		log.Info("outbox worker stopped")
+	}()
+	return func() {
+		if closeErr := pub.Close(); closeErr != nil {
+			log.Error("failed to close kafka publisher", sl.ErrWithStack(closeErr), sl.Duration(time.Since(start)))
+		}
+	}
 }

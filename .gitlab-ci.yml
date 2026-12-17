@@ -1,5 +1,6 @@
 stages:
   - build-test-image
+  - static-analysis
   - unit-test
   - integration-test
   - e2e-test
@@ -23,12 +24,31 @@ build-test-image:
     - docker compose -f docker-compose.test.yml build e2e-client auth accounts transactions gateway
 
 # ==============================================================================
-# 2. Модульное тестирование (Требование №5: Порядок unit -> integration -> e2e)
+# 2. Статический анализ кода (gofmt, golangci-lint, cyclop <= 10, Halstead)
+# ==============================================================================
+static-analysis:
+  stage: static-analysis
+  image: docker:26
+  needs: [build-test-image]
+  script:
+    - mkdir -p reports
+    - docker run --name static-runner goflow-test-runner:ci make static-analysis
+  after_script:
+    - docker cp static-runner:/app/reports/halstead-report.json reports/halstead-report.json || true
+    - docker rm -f static-runner || true
+  artifacts:
+    when: always
+    paths:
+      - reports/halstead-report.json
+    expire_in: 1 week
+
+# ==============================================================================
+# 3. Модульное тестирование (Требование №5: Порядок unit -> integration -> e2e)
 # ==============================================================================
 unit-tests:
   stage: unit-test
   image: docker:26
-  needs: [build-test-image]
+  needs: [build-test-image, static-analysis]
   script:
     - mkdir -p reports/allure-results
     - docker run --name unit-runner -e ALLURE_RESULTS_DIR=/app/reports/allure-results goflow-test-runner:ci make test

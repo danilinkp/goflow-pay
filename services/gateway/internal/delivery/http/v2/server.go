@@ -196,41 +196,39 @@ func mapTxToResponse(t *transactionsv1.Transaction) TransactionResponse {
 		createdAt = t.CreatedAt.AsTime()
 	}
 
-	var status TransactionStatusEnum
-	switch t.TransactionStatus {
-	case transactionsv1.TransactionStatus_TRANSACTION_STATUS_SUCCESS:
-		status = TransactionStatusEnumCOMPLETED
-	case transactionsv1.TransactionStatus_TRANSACTION_STATUS_FAILED:
-		status = TransactionStatusEnumFAILED
-	case transactionsv1.TransactionStatus_TRANSACTION_STATUS_PENDING, transactionsv1.TransactionStatus_TRANSACTION_STATUS_PROCESSING:
-		status = TransactionStatusEnumPENDING
-	default:
-		status = TransactionStatusEnumPENDING
-	}
-
-	var curr CurrencyEnum
-	switch t.Currency {
-	case transactionsv1.Currency_CURRENCY_EUR:
-		curr = EUR
-	case transactionsv1.Currency_CURRENCY_USD:
-		curr = USD
-	case transactionsv1.Currency_CURRENCY_RUB:
-		curr = RUB
-	case transactionsv1.Currency_CURRENCY_CNY:
-		curr = CNY
-	default:
-		curr = RUB
-	}
-
 	return TransactionResponse{
 		TransactionId:     txID,
 		InitiatorId:       initID,
 		FromAccountId:     fromID,
 		ToAccountId:       toID,
 		Amount:            t.Amount,
-		Currency:          curr,
+		Currency:          mapTxCurrency(t.Currency),
 		IdempotencyKey:    t.IdempotencyKey,
-		TransactionStatus: status,
+		TransactionStatus: mapTxStatus(t.TransactionStatus),
 		CreatedAt:         createdAt,
+	}
+}
+
+func mapTxStatus(status transactionsv1.TransactionStatus) TransactionStatusEnum {
+	switch status {
+	case transactionsv1.TransactionStatus_TRANSACTION_STATUS_SUCCESS:
+		return TransactionStatusEnumCOMPLETED
+	case transactionsv1.TransactionStatus_TRANSACTION_STATUS_FAILED:
+		return TransactionStatusEnumFAILED
+	default:
+		return TransactionStatusEnumPENDING
+	}
+}
+
+func mapTxCurrency(currency transactionsv1.Currency) CurrencyEnum {
+	switch currency {
+	case transactionsv1.Currency_CURRENCY_EUR:
+		return EUR
+	case transactionsv1.Currency_CURRENCY_USD:
+		return USD
+	case transactionsv1.Currency_CURRENCY_CNY:
+		return CNY
+	default:
+		return RUB
 	}
 }

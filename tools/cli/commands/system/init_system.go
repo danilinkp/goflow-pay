@@ -50,13 +50,15 @@ func NewSystemInitCmd(httpClient *client.Client) *cobra.Command {
 				return fmt.Errorf("system init failed: %w", err)
 			}
 
-			credentials.Save(&credentials.Credentials{
+			if err := credentials.Save(&credentials.Credentials{
 				Token:     resp.Token,
 				UserID:    resp.UserID,
 				CompanyID: resp.CompanyID,
 				Role:      resp.Role,
 				Email:     resp.Email,
-			})
+			}); err != nil {
+				return fmt.Errorf("save credentials: %w", err)
+			}
 
 			fmt.Println("System initialized successfully")
 			fmt.Printf("Logged in as %s (role: %s)\n", resp.Email, resp.Role)

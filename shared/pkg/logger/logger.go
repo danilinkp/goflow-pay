@@ -41,36 +41,50 @@ func (d *debugRingWriter) Write(p []byte) (int, error) {
 }
 
 func New(env string, level string, output string, file string) *slog.Logger {
-	var logLevel slog.Level
+	logLevel := parseLogLevel(level)
+	opts := buildHandlerOptions(logLevel)
+	writer := buildLogWriter(output, file, logLevel)
+
+	switch env {
+	case "local":
+		return newLocal(opts, writer)
+	case "dev":
+		return newDev(opts, writer)
+	default:
+		return newProd(opts, writer)
+	}
+}
+
+func parseLogLevel(level string) slog.Level {
 	switch level {
 	case "debug":
-		logLevel = slog.LevelDebug
+		return slog.LevelDebug
 	case "warn":
-		logLevel = slog.LevelWarn
+		return slog.LevelWarn
 	case "error":
-		logLevel = slog.LevelError
+		return slog.LevelError
 	default:
-		logLevel = slog.LevelInfo
+		return slog.LevelInfo
 	}
+}
 
-	opts := &slog.HandlerOptions{
+func buildHandlerOptions(logLevel slog.Level) *slog.HandlerOptions {
+	return &slog.HandlerOptions{
 		Level:     logLevel,
 		AddSource: true,
 		ReplaceAttr: func(groups []string, a slog.Attr) slog.Attr {
 			if a.Key == slog.TimeKey {
 				t := a.Value.Time()
-				a.Value = slog.StringValue(
-					t.Format(time.RFC3339),
-				)
+				a.Value = slog.StringValue(t.Format(time.RFC3339))
 			}
 			return a
 		},
 	}
+}
 
-	var writer io.Writer
-
-	switch output {
-	case "file":
+func buildLogWriter(output, file string, logLevel slog.Level) io.Writer {
+	var writer io.Writer = os.Stdout
+	if output == "file" {
 		if file == "" {
 			panic("log file path is required when output is file")
 		}
@@ -82,21 +96,11 @@ func New(env string, level string, output string, file string) *slog.Logger {
 			panic("failed to open log file: " + err.Error())
 		}
 		writer = f
-	default:
-		writer = os.Stdout
 	}
 	if logLevel == slog.LevelDebug {
 		writer = newDebugRingWriter(writer, 16384)
 	}
-
-	switch env {
-	case "local":
-		return newLocal(opts, writer)
-	case "dev":
-		return newDev(opts, writer)
-	default:
-		return newProd(opts, writer)
-	}
+	return writer
 }
 
 func newLocal(opts *slog.HandlerOptions, writer io.Writer) *slog.Logger {

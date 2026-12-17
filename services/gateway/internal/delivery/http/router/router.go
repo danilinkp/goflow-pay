@@ -35,73 +35,9 @@ func NewRouter(
 	r := gin.New()
 
 	r.Use(gin.Recovery())
-	r.Use(func(c *gin.Context) {
-		start := time.Now()
-		ctx := c.Request.Context()
-		tracingOn := tracing.Enabled()
-		if tracingOn {
-			ctx = otel.GetTextMapPropagator().Extract(ctx, propagation.HeaderCarrier(c.Request.Header))
-			var spanName string
-			if path := c.FullPath(); path != "" {
-				spanName = c.Request.Method + " " + path
-			} else {
-				spanName = c.Request.Method + " " + c.Request.URL.Path
-			}
-			ctx, otelSpan := otel.Tracer("goflow/http").Start(ctx, spanName)
-			c.Request = c.Request.WithContext(ctx)
-			c.Header("X-Trace-ID", otelSpan.SpanContext().TraceID().String())
-			defer func() {
-				if path := c.FullPath(); path != "" {
-					otelSpan.SetName(c.Request.Method + " " + path)
-				}
-				if c.Writer.Status() >= 500 {
-					otelSpan.SetStatus(codes.Error, http.StatusText(c.Writer.Status()))
-				}
-				otelSpan.End()
-			}()
-		}
-		defer func() {
-			reqCtx := c.Request.Context()
-			if strings.HasPrefix(c.Request.URL.Path, "/api/") {
-				if log.Enabled(reqCtx, slog.LevelDebug) {
-					log.DebugContext(reqCtx, "http request",
-						"method", c.Request.Method,
-						"path", c.FullPath(),
-						"raw_query", c.Request.URL.RawQuery,
-						"status", c.Writer.Status(),
-						"latency_ms", time.Since(start).Milliseconds(),
-						"req_bytes", c.Request.ContentLength,
-						"resp_bytes", c.Writer.Size(),
-						"client_ip", c.ClientIP(),
-						"user_agent", c.Request.UserAgent(),
-						"trace_id", tracing.TraceID(reqCtx))
-				} else {
-					log.InfoContext(reqCtx, "http request completed",
-						"method", c.Request.Method,
-						"path", c.FullPath(),
-						"status", c.Writer.Status(),
-						"trace_id", tracing.TraceID(reqCtx))
-				}
-			}
-		}()
-		c.Next()
-	})
+	r.Use(tracingAndLoggingMiddleware(log))
 	r.Use(middleware.Metrics())
-
-	// CORS middleware
-	r.Use(func(c *gin.Context) {
-		c.Writer.Header().Set("Access-Control-Allow-Origin", "*")
-		c.Writer.Header().Set("Access-Control-Allow-Credentials", "true")
-		c.Writer.Header().Set("Access-Control-Allow-Headers", "Content-Type, Content-Length, Accept-Encoding, X-CSRF-Token, Authorization, accept, origin, Cache-Control, X-Requested-With, Idempotency-Key")
-		c.Writer.Header().Set("Access-Control-Allow-Methods", "POST, OPTIONS, GET, PUT, PATCH, DELETE")
-
-		if c.Request.Method == "OPTIONS" {
-			c.AbortWithStatus(http.StatusNoContent)
-			return
-		}
-
-		c.Next()
-	})
+	r.Use(corsMiddleware())
 
 	if readOnly {
 		r.Use(middleware.ReadOnly())
@@ -244,4 +180,78 @@ func registerSwagger(r *gin.Engine) {
 	r.GET("/docs", func(c *gin.Context) {
 		c.Data(http.StatusOK, "text/html; charset=utf-8", []byte(swaggerHTML))
 	})
+}
+
+func tracingAndLoggingMiddleware(log *slog.Logger) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		start := time.Now()
+		if tracing.Enabled() {
+			endSpan := startRequestSpan(c)
+			defer endSpan()
+		}
+		defer logHTTPRequest(c, log, start)
+		c.Next()
+	}
+}
+
+func startRequestSpan(c *gin.Context) func() {
+	ctx := otel.GetTextMapPropagator().Extract(c.Request.Context(), propagation.HeaderCarrier(c.Request.Header))
+	spanName := c.Request.Method + " " + c.Request.URL.Path
+	if path := c.FullPath(); path != "" {
+		spanName = c.Request.Method + " " + path
+	}
+	ctx, otelSpan := otel.Tracer("goflow/http").Start(ctx, spanName)
+	c.Request = c.Request.WithContext(ctx)
+	c.Header("X-Trace-ID", otelSpan.SpanContext().TraceID().String())
+	return func() {
+		if path := c.FullPath(); path != "" {
+			otelSpan.SetName(c.Request.Method + " " + path)
+		}
+		if c.Writer.Status() >= 500 {
+			otelSpan.SetStatus(codes.Error, http.StatusText(c.Writer.Status()))
+		}
+		otelSpan.End()
+	}
+}
+
+func logHTTPRequest(c *gin.Context, log *slog.Logger, start time.Time) {
+	if !strings.HasPrefix(c.Request.URL.Path, "/api/") {
+		return
+	}
+	reqCtx := c.Request.Context()
+	if log.Enabled(reqCtx, slog.LevelDebug) {
+		log.DebugContext(reqCtx, "http request",
+			"method", c.Request.Method,
+			"path", c.FullPath(),
+			"raw_query", c.Request.URL.RawQuery,
+			"status", c.Writer.Status(),
+			"latency_ms", time.Since(start).Milliseconds(),
+			"req_bytes", c.Request.ContentLength,
+			"resp_bytes", c.Writer.Size(),
+			"client_ip", c.ClientIP(),
+			"user_agent", c.Request.UserAgent(),
+			"trace_id", tracing.TraceID(reqCtx))
+		return
+	}
+	log.InfoContext(reqCtx, "http request completed",
+		"method", c.Request.Method,
+		"path", c.FullPath(),
+		"status", c.Writer.Status(),
+		"trace_id", tracing.TraceID(reqCtx))
+}
+
+func corsMiddleware() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		c.Writer.Header().Set("Access-Control-Allow-Origin", "*")
+		c.Writer.Header().Set("Access-Control-Allow-Credentials", "true")
+		c.Writer.Header().Set("Access-Control-Allow-Headers", "Content-Type, Content-Length, Accept-Encoding, X-CSRF-Token, Authorization, accept, origin, Cache-Control, X-Requested-With, Idempotency-Key")
+		c.Writer.Header().Set("Access-Control-Allow-Methods", "POST, OPTIONS, GET, PUT, PATCH, DELETE")
+
+		if c.Request.Method == "OPTIONS" {
+			c.AbortWithStatus(http.StatusNoContent)
+			return
+		}
+
+		c.Next()
+	}
 }

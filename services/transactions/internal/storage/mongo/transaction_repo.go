@@ -211,7 +211,7 @@ func (r *TransactionRepo) List(ctx context.Context, accountIds []uuid.UUID, stat
 	if err != nil {
 		return nil, 0, fmt.Errorf("%s: %w", op, err)
 	}
-	defer cursor.Close(ctx)
+	defer func() { _ = cursor.Close(ctx) }()
 
 	var txModels []models.TransactionModel
 	if err = cursor.All(ctx, &txModels); err != nil {

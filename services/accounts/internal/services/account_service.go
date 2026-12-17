@@ -483,36 +483,7 @@ func (a *AccountService) CancelOperation(ctx context.Context, txId uuid.UUID) er
 	}
 	err = a.transactor.WithTx(ctx, func(txCtx context.Context) error {
 		for _, accOp := range accOps {
-			if accOp.OperationStatus() == entities.FailedStatus {
-				continue
-			}
-
-			acc, err := a.accountRepository.GetById(txCtx, accOp.AccountId())
-			if err != nil {
-				return fmt.Errorf("get account: %w", err)
-			}
-
-			switch accOp.OperationType() {
-			case entities.Deposit:
-				if err = acc.RemoveBalance(accOp.Amount()); err != nil {
-					return err
-				}
-				if err = a.accountRepository.UpdateBalance(txCtx, acc.AccountId(), -accOp.Amount()); err != nil {
-					return err
-				}
-			case entities.Withdrawal:
-				if err = acc.AddBalance(accOp.Amount()); err != nil {
-					return err
-				}
-				if err = a.accountRepository.UpdateBalance(txCtx, acc.AccountId(), accOp.Amount()); err != nil {
-					return err
-				}
-			}
-
-			if err = accOp.UpdateOperationStatus(entities.FailedStatus); err != nil {
-				return err
-			}
-			if err = a.accountOperationRepository.UpdateStatus(txCtx, accOp.AccountOperationId(), string(entities.FailedStatus)); err != nil {
+			if err := a.cancelSingleOperation(txCtx, accOp); err != nil {
 				return err
 			}
 		}
@@ -551,28 +522,9 @@ func (a *AccountService) MakeBankDeposit(ctx context.Context, request *BankOpera
 		return existing, nil
 	}
 
-	acc, err := a.accountRepository.GetById(ctx, request.AccountID)
+	acc, bankAccount, err := a.loadBankOpTargets(ctx, op, request, log, start)
 	if err != nil {
-		log.Error("failed to get account",
-			sl.ErrWithStack(err),
-			sl.Duration(time.Since(start)),
-		)
-		return nil, fmt.Errorf("%s: %w", op, err)
-	}
-
-	if acc.CompanyId() != request.CompanyID {
-		log.Warn("account don't have the same company",
-			sl.Duration(time.Since(start)),
-		)
-		return nil, fmt.Errorf("%s: %w", op, ErrDifferentCompanies)
-	}
-
-	bankAccount, err := a.bankAccountRepository.GetById(ctx, request.BankAccountID)
-	if err != nil {
-		log.Error("failed to get bank account",
-			sl.ErrWithStack(err),
-			sl.Duration(time.Since(start)))
-		return nil, fmt.Errorf("%s: %w", op, err)
+		return nil, err
 	}
 
 	externalID, err := a.bankGateway.Deposit(ctx, bankAccount, request.Amount, request.IdempotencyKey)
@@ -642,27 +594,9 @@ func (a *AccountService) MakeBankWithdrawal(ctx context.Context, request *BankOp
 		return existing, nil
 	}
 
-	acc, err := a.accountRepository.GetById(ctx, request.AccountID)
+	acc, bankAccount, err := a.loadBankOpTargets(ctx, op, request, log, start)
 	if err != nil {
-		log.Error("failed to get account",
-			sl.ErrWithStack(err),
-			sl.Duration(time.Since(start)))
-		return nil, fmt.Errorf("%s: %w", op, err)
-	}
-
-	if acc.CompanyId() != request.CompanyID {
-		log.Warn("account don't have the same company",
-			sl.Duration(time.Since(start)))
-		return nil, fmt.Errorf("%s: %w", op, ErrDifferentCompanies)
-	}
-
-	bankAccount, err := a.bankAccountRepository.GetById(ctx, request.BankAccountID)
-	if err != nil {
-		log.Error("failed to get bank account",
-			sl.ErrWithStack(err),
-			sl.Duration(time.Since(start)),
-		)
-		return nil, fmt.Errorf("%s: %w", op, err)
+		return nil, err
 	}
 
 	if acc.Balance() < request.Amount {
@@ -671,68 +605,17 @@ func (a *AccountService) MakeBankWithdrawal(ctx context.Context, request *BankOp
 		return nil, fmt.Errorf("%s: %w", op, ErrNotEnoughFunds)
 	}
 
-	var bo *entities.BankOperation
-
-	err = a.transactor.WithTx(ctx, func(txCtx context.Context) error {
-		err = acc.RemoveBalance(request.Amount)
-		if err != nil {
-			return err
-		}
-
-		if err = a.accountRepository.UpdateBalance(txCtx, acc.AccountId(), -request.Amount); err != nil {
-			return err
-		}
-
-		bo, err = entities.NewBankOperation(request.AccountID, request.BankAccountID, request.InitiatorID, bankAccount.Name(),
-			entities.Withdrawal, entities.PendingStatus, request.Amount, acc.Balance(), request.IdempotencyKey, "")
-		if err != nil {
-			return err
-		}
-
-		if err = a.bankOperationRepository.Save(txCtx, bo); err != nil {
-			return err
-		}
-
-		return nil
-	})
-
+	bo, err := a.reserveBankWithdrawal(ctx, op, request, acc, bankAccount, log, start)
 	if err != nil {
-		log.Error("failed to reserve bank withdrawal",
-			sl.ErrWithStack(err),
-			sl.Duration(time.Since(start)))
-		return nil, fmt.Errorf("%s: %w", op, err)
+		return nil, err
 	}
 
 	externalID, err := a.bankGateway.Withdraw(ctx, bankAccount, request.Amount, request.IdempotencyKey)
 	if err != nil {
-		if err2 := a.compensateBankWithdrawal(ctx, acc, bo, externalID); err2 != nil {
-			log.Error("failed to compensate bank withdrawal",
-				sl.ErrWithStack(err2),
-				sl.Duration(time.Since(start)))
-			return nil, fmt.Errorf("%s: %w, %w", op, err, err2)
-		}
-		log.Error("failed to bank withdrawal",
-			sl.ErrWithStack(err),
-			sl.Duration(time.Since(start)),
-		)
-		return nil, fmt.Errorf("%s: %w", op, err)
+		return nil, a.handleWithdrawalFailure(ctx, op, acc, bo, externalID, err, log, start)
 	}
 
-	err = a.transactor.WithTx(ctx, func(txCtx context.Context) error {
-		if err = bo.UpdateOperationStatus(entities.SuccessStatus); err != nil {
-			return err
-		}
-		if err = bo.UpdateExternalId(externalID); err != nil {
-			return err
-		}
-
-		if err = a.bankOperationRepository.UpdateStatusAndExternalID(txCtx, bo.BankOperationId(), string(entities.SuccessStatus), externalID); err != nil {
-			return err
-		}
-		return a.saveOutboxEvent(txCtx, bo)
-	})
-
-	if err != nil {
+	if err = a.completeBankWithdrawal(ctx, bo, externalID); err != nil {
 		log.Error("failed to success bank withdrawal",
 			sl.ErrWithStack(err),
 			sl.Duration(time.Since(start)))
@@ -807,52 +690,173 @@ func (a *AccountService) GenerateStatement(ctx context.Context, accountId, initi
 
 	log.Info("trying to generate statement")
 
-	exist, err := a.statementRepository.GetByAccountIdAndPeriod(ctx, accountId, periodFrom, periodTo)
-	if err != nil && !errors.Is(err, domain.ErrStatementNotFound) {
-		log.Error("failed to get statement",
-			sl.ErrWithStack(err),
-			sl.Duration(time.Since(start)))
-		return nil, fmt.Errorf("%s: %w", op, err)
-	}
-	if exist != nil {
-		err = a.saveOutboxEvent(ctx, exist)
-		if err != nil {
-			log.Error("failed to save outbox event",
-				sl.ErrWithStack(err),
-				sl.Duration(time.Since(start)))
-		}
-		log.Info("statement generated successfully",
-			sl.Duration(time.Since(start)))
-
-		return exist, nil
+	if exist, done, err := a.findExistingStatement(ctx, op, accountId, periodFrom, periodTo, log, start); done {
+		return exist, err
 	}
 
 	acc, err := a.accountRepository.GetById(ctx, accountId)
 	if err != nil {
-		log.Error("failed to get account",
-			sl.ErrWithStack(err),
-			sl.Duration(time.Since(start)),
-		)
+		log.Error("failed to get account", sl.ErrWithStack(err), sl.Duration(time.Since(start)))
 		return nil, fmt.Errorf("%s: %w", op, err)
 	}
 
-	entries := make([]entities.StatementEntry, 0)
+	entries, totalDebit, totalCredit, err := a.collectStatementEntries(ctx, op, accountId, periodFrom, periodTo, log, start)
+	if err != nil {
+		return nil, err
+	}
+
+	openingBalance, closedBalance := computeStatementBalances(entries)
+	statement, err := a.persistStatement(ctx, accountId, companyId, initiatorId, periodFrom, periodTo, openingBalance, closedBalance, totalDebit, totalCredit, acc.Currency(), entries, log, start)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", op, err)
+	}
+
+	log.Info("statement generated successfully", sl.Duration(time.Since(start)))
+	return statement, nil
+}
+
+func (a *AccountService) cancelSingleOperation(txCtx context.Context, accOp *entities.AccountOperation) error {
+	if accOp.OperationStatus() == entities.FailedStatus {
+		return nil
+	}
+	acc, err := a.accountRepository.GetById(txCtx, accOp.AccountId())
+	if err != nil {
+		return fmt.Errorf("get account: %w", err)
+	}
+	if err = revertAccountBalance(acc, accOp); err != nil {
+		return err
+	}
+	delta := accOp.Amount()
+	if accOp.OperationType() == entities.Deposit {
+		delta = -delta
+	}
+	if err = a.accountRepository.UpdateBalance(txCtx, acc.AccountId(), delta); err != nil {
+		return err
+	}
+	if err = accOp.UpdateOperationStatus(entities.FailedStatus); err != nil {
+		return err
+	}
+	return a.accountOperationRepository.UpdateStatus(txCtx, accOp.AccountOperationId(), string(entities.FailedStatus))
+}
+
+func revertAccountBalance(acc *entities.Account, accOp *entities.AccountOperation) error {
+	if accOp.OperationType() == entities.Deposit {
+		return acc.RemoveBalance(accOp.Amount())
+	}
+	if accOp.OperationType() == entities.Withdrawal {
+		return acc.AddBalance(accOp.Amount())
+	}
+	return nil
+}
+
+func (a *AccountService) loadBankOpTargets(ctx context.Context, op string, request *BankOperationInput, log *slog.Logger, start time.Time) (*entities.Account, *entities.BankAccount, error) {
+	acc, err := a.accountRepository.GetById(ctx, request.AccountID)
+	if err != nil {
+		log.Error("failed to get account", sl.ErrWithStack(err), sl.Duration(time.Since(start)))
+		return nil, nil, fmt.Errorf("%s: %w", op, err)
+	}
+	if acc.CompanyId() != request.CompanyID {
+		log.Warn("account don't have the same company", sl.Duration(time.Since(start)))
+		return nil, nil, fmt.Errorf("%s: %w", op, ErrDifferentCompanies)
+	}
+	bankAccount, err := a.bankAccountRepository.GetById(ctx, request.BankAccountID)
+	if err != nil {
+		log.Error("failed to get bank account", sl.ErrWithStack(err), sl.Duration(time.Since(start)))
+		return nil, nil, fmt.Errorf("%s: %w", op, err)
+	}
+	return acc, bankAccount, nil
+}
+
+func (a *AccountService) reserveBankWithdrawal(ctx context.Context, op string, request *BankOperationInput, acc *entities.Account, bankAccount *entities.BankAccount, log *slog.Logger, start time.Time) (*entities.BankOperation, error) {
+	var bo *entities.BankOperation
+	err := a.transactor.WithTx(ctx, func(txCtx context.Context) error {
+		if err := acc.RemoveBalance(request.Amount); err != nil {
+			return err
+		}
+		if err := a.accountRepository.UpdateBalance(txCtx, acc.AccountId(), -request.Amount); err != nil {
+			return err
+		}
+		var err error
+		bo, err = entities.NewBankOperation(request.AccountID, request.BankAccountID, request.InitiatorID, bankAccount.Name(),
+			entities.Withdrawal, entities.PendingStatus, request.Amount, acc.Balance(), request.IdempotencyKey, "")
+		if err != nil {
+			return err
+		}
+		return a.bankOperationRepository.Save(txCtx, bo)
+	})
+	if err != nil {
+		log.Error("failed to reserve bank withdrawal", sl.ErrWithStack(err), sl.Duration(time.Since(start)))
+		return nil, fmt.Errorf("%s: %w", op, err)
+	}
+	return bo, nil
+}
+
+func (a *AccountService) handleWithdrawalFailure(ctx context.Context, op string, acc *entities.Account, bo *entities.BankOperation, externalID string, err error, log *slog.Logger, start time.Time) error {
+	if err2 := a.compensateBankWithdrawal(ctx, acc, bo, externalID); err2 != nil {
+		log.Error("failed to compensate bank withdrawal", sl.ErrWithStack(err2), sl.Duration(time.Since(start)))
+		return fmt.Errorf("%s: %w, %w", op, err, err2)
+	}
+	log.Error("failed to bank withdrawal", sl.ErrWithStack(err), sl.Duration(time.Since(start)))
+	return fmt.Errorf("%s: %w", op, err)
+}
+
+func (a *AccountService) completeBankWithdrawal(ctx context.Context, bo *entities.BankOperation, externalID string) error {
+	return a.transactor.WithTx(ctx, func(txCtx context.Context) error {
+		if err := bo.UpdateOperationStatus(entities.SuccessStatus); err != nil {
+			return err
+		}
+		if err := bo.UpdateExternalId(externalID); err != nil {
+			return err
+		}
+		if err := a.bankOperationRepository.UpdateStatusAndExternalID(txCtx, bo.BankOperationId(), string(entities.SuccessStatus), externalID); err != nil {
+			return err
+		}
+		return a.saveOutboxEvent(txCtx, bo)
+	})
+}
+
+func (a *AccountService) findExistingStatement(ctx context.Context, op string, accountId uuid.UUID, periodFrom, periodTo time.Time, log *slog.Logger, start time.Time) (*entities.Statement, bool, error) {
+	exist, err := a.statementRepository.GetByAccountIdAndPeriod(ctx, accountId, periodFrom, periodTo)
+	if err != nil && !errors.Is(err, domain.ErrStatementNotFound) {
+		log.Error("failed to get statement", sl.ErrWithStack(err), sl.Duration(time.Since(start)))
+		return nil, true, fmt.Errorf("%s: %w", op, err)
+	}
+	if exist == nil {
+		return nil, false, nil
+	}
+	if err = a.saveOutboxEvent(ctx, exist); err != nil {
+		log.Error("failed to save outbox event", sl.ErrWithStack(err), sl.Duration(time.Since(start)))
+	}
+	log.Info("statement generated successfully", sl.Duration(time.Since(start)))
+	return exist, true, nil
+}
+
+func (a *AccountService) collectStatementEntries(ctx context.Context, op string, accountId uuid.UUID, periodFrom, periodTo time.Time, log *slog.Logger, start time.Time) ([]entities.StatementEntry, int64, int64, error) {
 	accOps, err := a.accountOperationRepository.GetByAccountIdAndPeriod(ctx, accountId, periodFrom, periodTo)
 	if err != nil {
-		log.Error("failed to get account operations",
-			sl.ErrWithStack(err),
-			sl.Duration(time.Since(start)))
-		return nil, fmt.Errorf("%s: %w", op, err)
+		log.Error("failed to get account operations", sl.ErrWithStack(err), sl.Duration(time.Since(start)))
+		return nil, 0, 0, fmt.Errorf("%s: %w", op, err)
 	}
 	bankOps, err := a.bankOperationRepository.GetByAccountIdAndPeriod(ctx, accountId, periodFrom, periodTo)
 	if err != nil {
-		log.Error("failed to get bank operations",
-			sl.ErrWithStack(err),
-			sl.Duration(time.Since(start)))
-		return nil, fmt.Errorf("%s: %w", op, err)
+		log.Error("failed to get bank operations", sl.ErrWithStack(err), sl.Duration(time.Since(start)))
+		return nil, 0, 0, fmt.Errorf("%s: %w", op, err)
 	}
-	totalDebit := int64(0)
-	totalCredit := int64(0)
+	entries := make([]entities.StatementEntry, 0, len(accOps)+len(bankOps))
+	var totalDebit, totalCredit int64
+	entries, totalDebit, totalCredit = appendAccountOpEntries(entries, accOps, totalDebit, totalCredit)
+	entries, totalDebit, totalCredit = appendBankOpEntries(entries, bankOps, totalDebit, totalCredit)
+	if len(entries) == 0 {
+		log.Warn("no statement entries", sl.Duration(time.Since(start)))
+		return nil, 0, 0, fmt.Errorf("%s: %w", op, ErrNotAnyOperations)
+	}
+	sort.Slice(entries, func(i, j int) bool {
+		return entries[i].Date.Before(entries[j].Date)
+	})
+	return entries, totalDebit, totalCredit, nil
+}
+
+func appendAccountOpEntries(entries []entities.StatementEntry, accOps []*entities.AccountOperation, totalDebit, totalCredit int64) ([]entities.StatementEntry, int64, int64) {
 	for _, operation := range accOps {
 		entry := entities.StatementEntry{
 			Date:         operation.CreatedAt(),
@@ -869,7 +873,10 @@ func (a *AccountService) GenerateStatement(ctx context.Context, accountId, initi
 		}
 		entries = append(entries, entry)
 	}
+	return entries, totalDebit, totalCredit
+}
 
+func appendBankOpEntries(entries []entities.StatementEntry, bankOps []*entities.BankOperation, totalDebit, totalCredit int64) ([]entities.StatementEntry, int64, int64) {
 	for _, operation := range bankOps {
 		entry := entities.StatementEntry{
 			Date:         operation.CreatedAt(),
@@ -886,54 +893,40 @@ func (a *AccountService) GenerateStatement(ctx context.Context, accountId, initi
 		}
 		entries = append(entries, entry)
 	}
-	if len(entries) == 0 {
-		log.Warn("no statement entries", sl.Duration(time.Since(start)))
-		return nil, fmt.Errorf("%s: %w", op, ErrNotAnyOperations)
-	}
-	sort.Slice(entries, func(i, j int) bool {
-		return entries[i].Date.Before(entries[j].Date)
-	})
+	return entries, totalDebit, totalCredit
+}
 
+func computeStatementBalances(entries []entities.StatementEntry) (int64, int64) {
+	first := entries[0]
 	var openingBalance int64
-	if entries[0].EntryType == entities.EntryTypeBankDeposit || entries[0].EntryType == entities.EntryTypeTransferIn {
-		openingBalance = entries[0].BalanceAfter - entries[0].Amount
+	if first.EntryType == entities.EntryTypeBankDeposit || first.EntryType == entities.EntryTypeTransferIn {
+		openingBalance = first.BalanceAfter - first.Amount
 	} else {
-		openingBalance = entries[0].BalanceAfter + entries[0].Amount
+		openingBalance = first.BalanceAfter + first.Amount
 	}
-	closedBalance := entries[len(entries)-1].BalanceAfter
+	return openingBalance, entries[len(entries)-1].BalanceAfter
+}
 
+func (a *AccountService) persistStatement(ctx context.Context, accountId, companyId, initiatorId uuid.UUID, periodFrom, periodTo time.Time, openingBalance, closedBalance, totalDebit, totalCredit int64, currency entities.Currency, entries []entities.StatementEntry, log *slog.Logger, start time.Time) (*entities.Statement, error) {
 	var statement *entities.Statement
-	err = a.transactor.WithTx(ctx, func(txCtx context.Context) error {
+	err := a.transactor.WithTx(ctx, func(txCtx context.Context) error {
+		var err error
 		statement, err = entities.NewStatement(accountId, companyId, initiatorId, periodFrom, periodTo, openingBalance,
-			closedBalance, totalDebit, totalCredit, acc.Currency(), entries)
+			closedBalance, totalDebit, totalCredit, currency, entries)
 		if err != nil {
-			log.Error("failed to create statement",
-				sl.ErrWithStack(err),
-				sl.Duration(time.Since(start)))
+			log.Error("failed to create statement", sl.ErrWithStack(err), sl.Duration(time.Since(start)))
 			return err
 		}
-
-		err = a.statementRepository.Save(txCtx, statement)
-		if err != nil {
-			log.Error("failed to save statement",
-				sl.ErrWithStack(err),
-				sl.Duration(time.Since(start)),
-			)
+		if err = a.statementRepository.Save(txCtx, statement); err != nil {
+			log.Error("failed to save statement", sl.ErrWithStack(err), sl.Duration(time.Since(start)))
 			return err
 		}
 		return a.saveOutboxEvent(ctx, statement)
 	})
 	if err != nil {
-		log.Error("failed to save statement",
-			sl.ErrWithStack(err),
-			sl.Duration(time.Since(start)),
-		)
-		return nil, fmt.Errorf("%s: %w", op, err)
+		log.Error("failed to save statement", sl.ErrWithStack(err), sl.Duration(time.Since(start)))
+		return nil, err
 	}
-
-	log.Info("statement generated successfully",
-		sl.Duration(time.Since(start)))
-
 	return statement, nil
 }
 

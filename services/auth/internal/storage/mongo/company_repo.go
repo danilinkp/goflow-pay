@@ -133,7 +133,7 @@ func (r *CompanyRepo) GetAll(ctx context.Context, search string, limit, offset i
 	if err != nil {
 		return nil, 0, fmt.Errorf("%s: %w", op, err)
 	}
-	defer cursor.Close(ctx)
+	defer func() { _ = cursor.Close(ctx) }()
 	var modelsList []models.CompanyModel
 	if err := cursor.All(ctx, &modelsList); err != nil {
 		return nil, 0, fmt.Errorf("%s: %w", op, err)

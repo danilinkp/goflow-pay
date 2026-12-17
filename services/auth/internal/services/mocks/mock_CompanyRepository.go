@@ -297,3 +297,19 @@ func (_c *MockCompanyRepository_Save_Call) RunAndReturn(run func(ctx context.Con
 	_c.Call.Return(run)
 	return _c
 }
+
+// GetAll provides a mock function with given fields: ctx, search, limit, offset
+func (_m *MockCompanyRepository) GetAll(ctx context.Context, search string, limit int, offset int) ([]*entities.Company, int, error) {
+	ret := _m.Called(ctx, search, limit, offset)
+	if len(ret) == 0 {
+		panic("no return value specified for GetAll")
+	}
+	if returnFunc, ok := ret.Get(0).(func(context.Context, string, int, int) ([]*entities.Company, int, error)); ok {
+		return returnFunc(ctx, search, limit, offset)
+	}
+	var r0 []*entities.Company
+	if ret.Get(0) != nil {
+		r0 = ret.Get(0).([]*entities.Company)
+	}
+	return r0, ret.Int(1), ret.Error(2)
+}

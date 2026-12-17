@@ -116,38 +116,57 @@ func UnaryClientInterceptor() grpc.UnaryClientInterceptor {
 
 func UnaryClientInterceptorWithTimeout(timeout time.Duration) grpc.UnaryClientInterceptor {
 	return func(ctx context.Context, method string, req, reply any, cc *grpc.ClientConn, invoker grpc.UnaryInvoker, opts ...grpc.CallOption) error {
-		tracingOn := Enabled()
-		var span trace.Span
-		if tracingOn {
-			ctx, span = otel.Tracer("goflow/grpc").Start(ctx, method)
-			defer span.End()
-			if cc != nil {
-				span.SetAttributes(attribute.String("server.address", cc.Target()))
-			}
-			md, _ := metadata.FromOutgoingContext(ctx)
-			md = md.Copy()
-			otel.GetTextMapPropagator().Inject(ctx, incomingCarrier{md})
-			ctx = metadata.NewOutgoingContext(ctx, md)
-		}
+		ctx, endSpan := startClientSpan(ctx, method, cc)
 		ctx, cancel := context.WithTimeout(ctx, timeout)
 		defer cancel()
+
 		err := invoker(ctx, method, req, reply, cc, opts...)
-		name := method[strings.LastIndex(method, "/")+1:]
-		if (strings.HasPrefix(name, "Get") || strings.HasPrefix(name, "List") || name == "IsTokenValid") &&
-			(status.Code(err) == grpccodes.Unavailable || status.Code(err) == grpccodes.DeadlineExceeded) && ctx.Err() == nil {
-			timer := time.NewTimer(50 * time.Millisecond)
-			select {
-			case <-timer.C:
-				err = invoker(ctx, method, req, reply, cc, opts...)
-			case <-ctx.Done():
-				err = ctx.Err()
-			}
-			timer.Stop()
+		if shouldRetryGRPC(ctx, method, err) {
+			err = retryGRPCOnce(ctx, method, req, reply, cc, invoker, opts...)
 		}
-		if tracingOn && err != nil {
+		endSpan(err)
+		return err
+	}
+}
+
+func startClientSpan(ctx context.Context, method string, cc *grpc.ClientConn) (context.Context, func(error)) {
+	if !Enabled() {
+		return ctx, func(error) {}
+	}
+	ctx, span := otel.Tracer("goflow/grpc").Start(ctx, method)
+	if cc != nil {
+		span.SetAttributes(attribute.String("server.address", cc.Target()))
+	}
+	md, _ := metadata.FromOutgoingContext(ctx)
+	md = md.Copy()
+	otel.GetTextMapPropagator().Inject(ctx, incomingCarrier{md})
+	ctx = metadata.NewOutgoingContext(ctx, md)
+	return ctx, func(err error) {
+		if err != nil {
 			span.RecordError(err)
 			span.SetStatus(codes.Error, status.Code(err).String())
 		}
-		return err
+		span.End()
+	}
+}
+
+func shouldRetryGRPC(ctx context.Context, method string, err error) bool {
+	if ctx.Err() != nil {
+		return false
+	}
+	name := method[strings.LastIndex(method, "/")+1:]
+	isRead := strings.HasPrefix(name, "Get") || strings.HasPrefix(name, "List") || name == "IsTokenValid"
+	code := status.Code(err)
+	return isRead && (code == grpccodes.Unavailable || code == grpccodes.DeadlineExceeded)
+}
+
+func retryGRPCOnce(ctx context.Context, method string, req, reply any, cc *grpc.ClientConn, invoker grpc.UnaryInvoker, opts ...grpc.CallOption) error {
+	timer := time.NewTimer(50 * time.Millisecond)
+	defer timer.Stop()
+	select {
+	case <-timer.C:
+		return invoker(ctx, method, req, reply, cc, opts...)
+	case <-ctx.Done():
+		return ctx.Err()
 	}
 }

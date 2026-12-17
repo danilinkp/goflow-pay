@@ -29,9 +29,9 @@ func (r *OutboxRepo) EnsureIndexes(ctx context.Context) error {
 	indexes := []mongo.IndexModel{
 		{
 			Keys: bson.D{
-				{"published_at", 1},
-				{"attempts", 1},
-				{"created_at", 1},
+				{Key: "published_at", Value: 1},
+				{Key: "attempts", Value: 1},
+				{Key: "created_at", Value: 1},
 			},
 			Options: options.Index().SetName("idx_outbox_pending"),
 		},
@@ -79,7 +79,7 @@ func (r *OutboxRepo) FetchPending(ctx context.Context, limit int) ([]*outbox.Eve
 
 	for i := 0; i < limit; i++ {
 		opts := options.FindOneAndUpdate().
-			SetSort(bson.D{{"created_at", 1}}).
+			SetSort(bson.D{{Key: "created_at", Value: 1}}).
 			SetReturnDocument(options.After)
 
 		var event outbox.Event

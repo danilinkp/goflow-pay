@@ -299,3 +299,15 @@ func (_c *MockUserRepository_Save_Call) RunAndReturn(run func(ctx context.Contex
 	_c.Call.Return(run)
 	return _c
 }
+
+// Delete provides a mock function with given fields: ctx, userId
+func (_m *MockUserRepository) Delete(ctx context.Context, userId uuid.UUID) error {
+	ret := _m.Called(ctx, userId)
+	if len(ret) == 0 {
+		panic("no return value specified for Delete")
+	}
+	if returnFunc, ok := ret.Get(0).(func(context.Context, uuid.UUID) error); ok {
+		return returnFunc(ctx, userId)
+	}
+	return ret.Error(0)
+}
